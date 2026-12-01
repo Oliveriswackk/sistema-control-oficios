@@ -1305,39 +1305,169 @@
     // =========================================================
     // RESERVAR NO. OFICIOS
     // =========================================================
-    document.getElementById('formReservarFolios').addEventListener('submit', async function(e) {
+    const formReservaFolios = document.getElementById('formReservarFolios');
+    const coordinacionReserva = document.getElementById('reservaCoordinacion');
+    const cantidadReserva = document.getElementById('reservaCantidad');
+    const botonReservaFolios = document.getElementById('btnReservarFolios');
+    const resultadoReserva = document.getElementById('resultadoReserva');
+    const ayudaCoordinacionReserva = document.getElementById('ayudaReservaCoordinacion');
+    const ayudaCantidadReserva = document.getElementById('ayudaReservaCantidad');
+
+    let coordinacionReservaTocada = false;
+    let cantidadReservaTocada = false;
+    let reservaEnProceso = false;
+
+    function cantidadReservaValida() {
+        return cantidadReserva.value !== '' &&
+            Number.isInteger(cantidadReserva.valueAsNumber) &&
+            cantidadReserva.checkValidity();
+    }
+
+    function actualizarAyudaReserva(campo, ayuda, valido, tocado) {
+        ayuda.hidden = valido;
+        ayuda.classList.toggle('text-danger', !valido && tocado);
+        ayuda.classList.toggle('text-muted', !valido && !tocado);
+        campo.setAttribute('aria-invalid', !valido && tocado ? 'true' : 'false');
+    }
+
+    function actualizarFormularioReserva() {
+        const coordinacionValida = coordinacionReserva.value !== '';
+        const cantidadValida = cantidadReservaValida();
+
+        actualizarAyudaReserva(
+            coordinacionReserva,
+            ayudaCoordinacionReserva,
+            coordinacionValida,
+            coordinacionReservaTocada
+        );
+        actualizarAyudaReserva(
+            cantidadReserva,
+            ayudaCantidadReserva,
+            cantidadValida,
+            cantidadReservaTocada
+        );
+
+        botonReservaFolios.disabled =
+            reservaEnProceso || !coordinacionValida || !cantidadValida;
+    }
+
+    function registrarInteraccionReserva(campo) {
+        resultadoReserva.textContent = '';
+        resultadoReserva.className = 'small';
+
+        if (campo === coordinacionReserva) {
+            coordinacionReservaTocada = true;
+        } else {
+            cantidadReservaTocada = true;
+        }
+
+        actualizarFormularioReserva();
+    }
+
+    coordinacionReserva.addEventListener('change', function() {
+        registrarInteraccionReserva(coordinacionReserva);
+    });
+    coordinacionReserva.addEventListener('blur', function() {
+        registrarInteraccionReserva(coordinacionReserva);
+    });
+    cantidadReserva.addEventListener('input', function() {
+        registrarInteraccionReserva(cantidadReserva);
+    });
+    cantidadReserva.addEventListener('change', function() {
+        registrarInteraccionReserva(cantidadReserva);
+    });
+    cantidadReserva.addEventListener('blur', function() {
+        registrarInteraccionReserva(cantidadReserva);
+    });
+
+    formReservaFolios.addEventListener('submit', async function(e) {
         e.preventDefault();
 
-        const form = e.target;
-        const data = new FormData(form);
-
-        const response = await fetch("{{ route('oficios.reservar-folios') }}", {
-            method: "POST",
-            headers: {
-                'X-CSRF-TOKEN': '{{ csrf_token() }}'
-            },
-            body: data
-        });
-
-        const result = await response.json();
-
-        if (!response.ok) {
-            alert('Error al reservar folios');
+        if (
+            reservaEnProceso ||
+            coordinacionReserva.value === '' ||
+            !cantidadReservaValida()
+        ) {
+            coordinacionReservaTocada = true;
+            cantidadReservaTocada = true;
+            actualizarFormularioReserva();
             return;
         }
 
-        document.getElementById('resultadoReserva').innerHTML =
-            `<div class="alert alert-success mb-0 py-2">
-                <i class="fas fa-check-circle mr-1"></i>
-                <strong>Reserva realizada correctamente.</strong>
-                <br>
-                Tus folios reservados son del
-                <strong>${result.folio_inicial} al ${result.folio_final}</strong>.
-            </div>`;
+        reservaEnProceso = true;
+        actualizarFormularioReserva();
 
-        // opcional: reset
-        form.reset();
+        try {
+            const coordinacionNombre = coordinacionReserva.options[
+                coordinacionReserva.selectedIndex
+            ].textContent.trim();
+            const confirmacion = await Alerts.confirm(
+                `¿Deseas reservar ${cantidadReserva.value} números de oficio para la coordinación ${coordinacionNombre}?`
+            );
+
+            if (!confirmacion.isConfirmed) {
+                return;
+            }
+
+            const response = await fetch("{{ route('oficios.reservar-folios') }}", {
+                method: 'POST',
+                headers: {
+                    'X-CSRF-TOKEN': '{{ csrf_token() }}',
+                    'Accept': 'application/json'
+                },
+                body: new FormData(formReservaFolios)
+            });
+
+            let result = null;
+            try {
+                result = await response.json();
+            } catch (error) {
+                result = null;
+            }
+
+            if (!response.ok) {
+                let mensaje = result && result.message
+                    ? result.message
+                    : 'No fue posible reservar los folios.';
+
+                if (result && result.errors) {
+                    const errores = Object.values(result.errors);
+                    if (errores.length && errores[0].length) {
+                        mensaje = errores[0][0];
+                    }
+                }
+
+                await Alerts.error(mensaje);
+                return;
+            }
+
+            if (
+                !result ||
+                result.folio_inicial === undefined ||
+                result.folio_final === undefined
+            ) {
+                throw new Error('La respuesta del servidor no incluyó el rango reservado.');
+            }
+
+            resultadoReserva.className = 'small alert alert-success mb-0 py-2';
+            resultadoReserva.textContent =
+                `Se reservaron correctamente los folios ${result.folio_inicial} al ${result.folio_final} para la coordinación ${coordinacionNombre}.`;
+
+            formReservaFolios.reset();
+            coordinacionReservaTocada = false;
+            cantidadReservaTocada = false;
+            actualizarFormularioReserva();
+        } catch (error) {
+            await Alerts.error(
+                error.message || 'No fue posible completar la reserva.'
+            );
+        } finally {
+            reservaEnProceso = false;
+            actualizarFormularioReserva();
+        }
     });
+
+    actualizarFormularioReserva();
 
 
     // =========================================================

@@ -606,7 +606,7 @@
         <div class="modal-content border-0 shadow-lg"
              style="border-radius: .4rem; overflow: hidden;">
 
-            <form id="formReservarFolios">
+            <form id="formReservarFolios" novalidate>
 
                 @csrf
 
@@ -643,9 +643,13 @@
                                 </label>
 
                                 <select name="coordinacion_id"
+                                        id="reservaCoordinacion"
                                         class="form-control form-control-sm"
                                         required>
 
+                                    <option value="" selected disabled>
+                                        Selecciona una coordinación
+                                    </option>
                                     @foreach(App\Models\Coordinacion::all() as $coord)
                                         <option value="{{ $coord->id }}">
                                             {{ $coord->clave }} - {{ $coord->nombre }}
@@ -653,6 +657,10 @@
                                     @endforeach
 
                                 </select>
+                                <small id="ayudaReservaCoordinacion"
+                                       class="form-text text-muted">
+                                    Selecciona una coordinación
+                                </small>
                             </div>
 
                             {{-- CANTIDAD --}}
@@ -663,11 +671,16 @@
 
                                 <input type="number"
                                        name="cantidad"
+                                       id="reservaCantidad"
                                        class="form-control form-control-sm"
                                        min="1"
                                        max="200"
-                                       value="10"
+                                       step="1"
                                        required>
+                                <small id="ayudaReservaCantidad"
+                                       class="form-text text-muted">
+                                    Indica la cantidad de números de oficio que deseas reservar
+                                </small>
 
                             </div>
 
@@ -692,6 +705,8 @@
                     </button>
 
                     <button type="submit"
+                            id="btnReservarFolios"
+                            disabled
                             class="btn btn-primary btn-sm px-3 font-weight-bold">
                         Reservar folios
                     </button>
