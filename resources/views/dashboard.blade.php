@@ -1112,6 +1112,31 @@
         $('#modalTurnar').modal('show');
     }
 
+    document.getElementById('formTurnar')
+        .addEventListener('submit', function(e) {
+            if (e.defaultPrevented) {
+                return;
+            }
+
+            if (this.dataset.submitting === 'true') {
+                e.preventDefault();
+                return;
+            }
+
+            const boton = this.querySelector('button[type="submit"]');
+
+            if (!boton) {
+                return;
+            }
+
+            this.dataset.submitting = 'true';
+            boton.disabled = true;
+            boton.innerHTML = `
+                <i class="fas fa-spinner fa-spin mr-1"></i>
+                Procesando...
+            `;
+        });
+
     $(document).on('click', '#modalTurnar .coord-item', function(e) {
 
         if ($(e.target).is('select') || $(e.target).is('option')) {
