@@ -14,7 +14,7 @@ class StoreOficioRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'tipo_oficio_id' => ['required', 'integer'],
+            'tipo_oficio_id' => ['required', 'integer', 'in:1,2,3'],
 
             'coordinacion_origen_id' => [
                 'nullable',

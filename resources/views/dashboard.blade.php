@@ -362,19 +362,27 @@
     const formFiltrosOficios =
         $('#formFiltrosOficios');
 
+    let solicitudOficiosActual = 0;
+    let solicitudOficiosEnCurso = null;
+
 
     // =========================================================
     // CARGAR OFICIOS
     // =========================================================
 
-    window.cargarOficios = function () {
+    window.cargarOficios = function (reiniciarPaginacion = false) {
+        const idSolicitud = ++solicitudOficiosActual;
+
+        if (solicitudOficiosEnCurso) {
+            solicitudOficiosEnCurso.abort();
+        }
 
         const url =
             formFiltrosOficios.attr('action') +
             '?' +
             formFiltrosOficios.serialize();
 
-        $.ajax({
+        solicitudOficiosEnCurso = $.ajax({
             url: url,
             method: 'GET',
             headers: {
@@ -385,41 +393,51 @@
                 $('#tabla-oficios tbody')
                     .css('opacity', '0.5');
 
-            },
-            success: function (html) {
-
-                const filas =
-                    $('<tbody>')
-                        .html(html)
-                        .children('tr');
-
-                tablaOficios
-                    .clear()
-                    .rows
-                    .add(filas.toArray())
-                    .draw(false);
-
-                window.history.pushState(
-                    {},
-                    '',
-                    url
-                );
-
-            },
-            error: function (xhr) {
-
-                console.error(
-                    'Error cargando oficios:',
-                    xhr
-                );
-
-            },
-            complete: function () {
-
-                $('#tabla-oficios tbody')
-                    .css('opacity', '1');
-
             }
+        })
+        .done(function (html) {
+            if (idSolicitud !== solicitudOficiosActual) {
+                return;
+            }
+
+            const filas =
+                $('<tbody>')
+                    .html(html)
+                    .children('tr');
+
+            tablaOficios
+                .clear()
+                .rows
+                .add(filas.toArray())
+                .draw(reiniciarPaginacion);
+
+            window.history.pushState(
+                {},
+                '',
+                url
+            );
+
+        })
+        .fail(function (xhr, status) {
+            if (status === 'abort' || idSolicitud !== solicitudOficiosActual) {
+                return;
+            }
+
+            console.error(
+                'Error cargando oficios:',
+                xhr
+            );
+
+        })
+        .always(function () {
+            if (idSolicitud !== solicitudOficiosActual) {
+                return;
+            }
+
+            solicitudOficiosEnCurso = null;
+
+            $('#tabla-oficios tbody')
+                .css('opacity', '1');
         });
 
     };
@@ -552,6 +570,11 @@
         const $form = $(this);
         const $boton = $form.find('button[type="submit"]');
 
+        if (!$form.find('input[name="tipo_oficio_id"]:checked').length) {
+            Alerts.error('Primero, selecciona el tipo de oficio.');
+            return;
+        }
+
         // EVITAR DOBLE ENVÍO 
         if ($boton.prop('disabled')) {
             return;
@@ -581,26 +604,7 @@
                 .find('[name="fecha_oficio"]')
                 .val();
 
-            $form[0].reset();
-
-            // RESTAURAR ESTADO DINÁMICO
-
-            $('#bloqueOficioRelacionado').hide();
-
-            $('#oficio_relacionado')
-                .prop('required', false)
-                .val('');
-
-            $('#respuesta_a_oficio_id').val('');
-
-            $('#oficiosRelacionadosResultados')
-                .empty()
-                .hide();
-
-            $('#opcionesNumeracion').hide();
-
-            $('#folio_reservado_id').val('');
-            $('#folio_reservado_select').empty();
+            prepararModalCrearOficio();
 
             // CERRAR MODAL
 
@@ -619,7 +623,7 @@
                 $fechaHasta.val(fechaOficio);
             }
 
-            window.cargarOficios();
+            window.cargarOficios(true);
 
             // MENSAJE
 
@@ -694,6 +698,12 @@
             })
             .then(data => {
 
+                if (
+                    $('input[name="tipo_oficio_id"]:checked').val() !== '1' ||
+                    coordSelect.value !== coord
+                ) {
+                    return;
+                }
 
                 const bloqueOpciones =
                     document.getElementById('opcionesNumeracion');
@@ -1142,6 +1152,52 @@
     // DINÁMICA TIPO DE OFICIO
     // =========================================================
 
+    function limpiarCamposFormularioOficio() {
+        const form = document.getElementById('formCrearOficio');
+
+        form.reset();
+        $('#formCrearOficio input[name="tipo_oficio_id"]').prop('checked', false);
+        $('.tipo-oficio-card').removeClass('active');
+
+        $('#bloqueOficioRelacionado').hide();
+        $('#oficio_relacionado')
+            .prop('required', false)
+            .val('');
+        $('#respuesta_a_oficio_id').val('');
+        $('#oficiosRelacionadosResultados')
+            .empty()
+            .hide();
+
+        $('#opcionesNumeracion').hide();
+        $('#folio_reservado_id').val('');
+        $('#folio_reservado_select')
+            .prop('disabled', true)
+            .empty();
+        $('#textoReservados').empty();
+        $('#usar_reservado').prop('checked', true);
+        $('#usar_consecutivo')
+            .prop('checked', false)
+            .removeAttr('data-numero data-consecutivo');
+        $('#numero_oficio').val('');
+        $('#consecutivo').val('');
+        $('#link_drive').prop('required', false);
+        $('#asteriscoLinkDrive').hide();
+        $('#labelFechaCrear').html(
+            'Fecha de recepción <span class="text-danger">*</span>'
+        );
+    }
+
+    function prepararModalCrearOficio() {
+        limpiarCamposFormularioOficio();
+
+        $('#estadoInicialOficio').show();
+        $('#contenidoFormularioOficio')
+            .hide()
+            .attr('aria-hidden', 'true')
+            .find(':input')
+            .prop('disabled', true);
+    }
+
     function actualizarObligatoriedadLinkDrive() {
 
         const tipo =
@@ -1187,6 +1243,10 @@
 
         const tipo =
             $('input[name="tipo_oficio_id"]:checked').val();
+
+        if (!tipo) {
+            return;
+        }
 
         const bloqueCoordinacion =
             $('#contenedorCoordinacion');
@@ -1262,10 +1322,28 @@
     // =========================================================
 
     function setTipoOficio(tipo, vista) {
+        const tipoSeleccionado = String(tipo);
+        const tipoActual =
+            $('input[name="tipo_oficio_id"]:checked').val();
 
-        $('input[name="tipo_oficio_id"][value="' + tipo + '"]')
-            .prop('checked', true)
-            .trigger('change');
+        if (tipoActual !== tipoSeleccionado) {
+            limpiarCamposFormularioOficio();
+        }
+
+        $('#contenidoFormularioOficio')
+            .show()
+            .attr('aria-hidden', 'false')
+            .find(':input')
+            .prop('disabled', false);
+        $('#estadoInicialOficio').hide();
+
+        const $radioTipo = $(
+            'input[name="tipo_oficio_id"][value="' + tipoSeleccionado + '"]'
+        );
+
+        if (tipoActual !== tipoSeleccionado) {
+            $radioTipo.prop('checked', true).trigger('change');
+        }
 
         $('.tipo-oficio-card').removeClass('active');
 
@@ -1293,6 +1371,11 @@
         function () {
             actualizarFormularioTipoOficio();
         }
+    );
+
+    $('#modalCrearOficio').on(
+        'show.bs.modal',
+        prepararModalCrearOficio
     );
 
     $(document).on(

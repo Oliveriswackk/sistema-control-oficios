@@ -774,7 +774,7 @@ window.Oficios = {
 
         $('#modalDetalleOficio').modal('show');
 
-        $.get(
+        return $.get(
             `${window.LaravelBaseUrl}/oficios/${id}/detalle-json`,
             function (oficio) {
 
@@ -1857,29 +1857,23 @@ window.Oficios = {
                 OficiosApi.update(oficioId, data)
                     .done(function (response) {
 
-                        ModalState.original = {
-                            ...ModalState.original,
-                            ...data,
-                            respuesta_a_oficio_numero:
-                                data.tipo_relacion === 'relacionado'
-                                    ? $('#detalleOficioRelacionado').val()
-                                    : null,
-                            relacion_nueva_confirmada:
-                                data.tipo_relacion === 'nueva'
-                        };
+                        $('#modalDetalleOficio')
+                            .find('input, textarea, select')
+                            .prop('disabled', true);
 
-                        ModalState.changed = false;
+                        Oficios.open(oficioId)
+                            .done(function () {
+                                $button
+                                    .prop('disabled', true)
+                                    .html(`
+                                        <i class="fas fa-save mr-1"></i>
+                                        Guardar cambios
+                                    `);
 
-                        $button
-                            .prop('disabled', true)
-                            .html(`
-                                <i class="fas fa-save mr-1"></i>
-                                Guardar cambios
-                            `);
-
-                        Alerts.success(
-                            response.message || 'Oficio actualizado correctamente'
-                        );
+                                Alerts.success(
+                                    response.message || 'Oficio actualizado correctamente'
+                                );
+                            });
                     })
                     .fail(function (xhr) {
 

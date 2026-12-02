@@ -8,6 +8,20 @@ use Tests\TestCase;
 
 class StoreOficioRequestTest extends TestCase
 {
+    public function test_office_type_is_required_and_limited_to_the_three_supported_types(): void
+    {
+        $this->assertFalse($this->passesRules([], ['tipo_oficio_id']));
+        $this->assertFalse($this->passesRules([
+            'tipo_oficio_id' => 4,
+        ], ['tipo_oficio_id']));
+
+        foreach ([1, 2, 3] as $tipoOficioId) {
+            $this->assertTrue($this->passesRules([
+                'tipo_oficio_id' => $tipoOficioId,
+            ], ['tipo_oficio_id']));
+        }
+    }
+
     public function test_drive_link_is_required_only_for_non_sensitive_received_offices(): void
     {
         $this->assertFalse($this->passesRules([

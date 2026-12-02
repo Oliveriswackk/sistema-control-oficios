@@ -37,7 +37,7 @@
 
                                 <div class="tipo-oficio-selector">
                                     <button type="button"
-                                            class="tipo-oficio-card active"
+                                            class="tipo-oficio-card"
                                             id="btnTipoEnviado"
                                             onclick="setTipoOficio('1', 'enviado')">
                                         <i class="fas fa-paper-plane mr-1"></i>
@@ -64,8 +64,7 @@
                                            id="tipo_enviado"
                                            name="tipo_oficio_id"
                                            value="1"
-                                           class="d-none"
-                                           checked>
+                                           class="d-none">
 
                                     <input type="radio"
                                            id="tipo_recibido"
@@ -82,6 +81,39 @@
                             </div>
                         </div>
                     </div>
+
+                    <div id="estadoInicialOficio"
+                         class="text-center py-4"
+                         role="status"
+                         aria-live="polite">
+                        <div aria-label="Hámster naranja corriendo en una rueda metálica"
+                             role="img"
+                             class="wheel-and-hamster mx-auto mb-3">
+                            <div class="wheel"></div>
+                            <div class="hamster">
+                                <div class="hamster__body">
+                                    <div class="hamster__head">
+                                        <div class="hamster__ear"></div>
+                                        <div class="hamster__eye"></div>
+                                        <div class="hamster__nose"></div>
+                                    </div>
+                                    <div class="hamster__limb hamster__limb--fr"></div>
+                                    <div class="hamster__limb hamster__limb--fl"></div>
+                                    <div class="hamster__limb hamster__limb--br"></div>
+                                    <div class="hamster__limb hamster__limb--bl"></div>
+                                    <div class="hamster__tail"></div>
+                                </div>
+                            </div>
+                            <div class="spoke"></div>
+                        </div>
+                        <p class="mb-0 font-weight-bold text-gray-700">
+                            Primero, selecciona el tipo de oficio
+                        </p>
+                    </div>
+
+                    <div id="contenidoFormularioOficio"
+                         style="display:none;"
+                         aria-hidden="true">
 
                     {{-- 2. INFORMACIÓN PRINCIPAL --}}
                     <div class="form-block mb-3">
@@ -554,6 +586,8 @@
 
                             </div>
 
+                            </div>
+
                         </div>
 
                     </div>
@@ -726,6 +760,226 @@
     3. MODAL TURNAR OFICIO  
 ============================================================ --}}
 <style>
+    #modalCrearOficio .wheel-and-hamster {
+        --dur: 1s;
+        position: relative;
+        width: 10em;
+        height: 10em;
+        font-size: 11px;
+    }
+
+    #modalCrearOficio .wheel,
+    #modalCrearOficio .hamster,
+    #modalCrearOficio .hamster div,
+    #modalCrearOficio .spoke {
+        position: absolute;
+    }
+
+    #modalCrearOficio .wheel,
+    #modalCrearOficio .spoke {
+        border-radius: 50%;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+    }
+
+    #modalCrearOficio .wheel {
+        background: radial-gradient(100% 100% at center, hsla(0, 0%, 60%, 0) 47.8%, hsl(0, 0%, 60%) 48%);
+        z-index: 2;
+    }
+
+    #modalCrearOficio .hamster {
+        animation: oficioHamster var(--dur) ease-in-out infinite;
+        top: 40%;
+        left: calc(50% - 3.5em);
+        width: 7em;
+        height: 3.75em;
+        transform: rotate(4deg) translate(-0.8em, 1.85em);
+        transform-origin: 50% 0;
+        z-index: 1;
+    }
+
+    #modalCrearOficio .hamster__head {
+        animation: oficioHamsterHead var(--dur) ease-in-out infinite;
+        background: hsl(30, 90%, 55%);
+        border-radius: 70% 30% 0 100% / 40% 25% 25% 60%;
+        box-shadow: 0 -0.25em 0 hsl(30, 90%, 80%) inset, 0.75em -1.55em 0 hsl(30, 90%, 90%) inset;
+        top: 0;
+        left: -2em;
+        width: 2.75em;
+        height: 2.5em;
+        transform-origin: 100% 50%;
+    }
+
+    #modalCrearOficio .hamster__ear {
+        animation: oficioHamsterEar var(--dur) ease-in-out infinite;
+        background: hsl(0, 90%, 85%);
+        border-radius: 50%;
+        box-shadow: -0.25em 0 hsl(30, 90%, 55%) inset;
+        top: -0.25em;
+        right: -0.25em;
+        width: 0.75em;
+        height: 0.75em;
+        transform-origin: 50% 75%;
+    }
+
+    #modalCrearOficio .hamster__eye {
+        animation: oficioHamsterEye var(--dur) linear infinite;
+        background-color: hsl(0, 0%, 0%);
+        border-radius: 50%;
+        top: 0.375em;
+        left: 1.25em;
+        width: 0.5em;
+        height: 0.5em;
+    }
+
+    #modalCrearOficio .hamster__nose {
+        background: hsl(0, 90%, 75%);
+        border-radius: 35% 65% 85% 15% / 70% 50% 50% 30%;
+        top: 0.75em;
+        left: 0;
+        width: 0.2em;
+        height: 0.25em;
+    }
+
+    #modalCrearOficio .hamster__body {
+        animation: oficioHamsterBody var(--dur) ease-in-out infinite;
+        background: hsl(30, 90%, 90%);
+        border-radius: 50% 30% 50% 30% / 15% 60% 40% 40%;
+        box-shadow: 0.1em 0.75em 0 hsl(30, 90%, 55%) inset, 0.15em -0.5em 0 hsl(30, 90%, 80%) inset;
+        top: 0.25em;
+        left: 2em;
+        width: 4.5em;
+        height: 3em;
+        transform-origin: 17% 50%;
+        transform-style: preserve-3d;
+    }
+
+    #modalCrearOficio .hamster__limb--fr,
+    #modalCrearOficio .hamster__limb--fl {
+        clip-path: polygon(0 0, 100% 0, 70% 80%, 60% 100%, 0% 100%, 40% 80%);
+        top: 2em;
+        left: 0.5em;
+        width: 1em;
+        height: 1.5em;
+        transform-origin: 50% 0;
+    }
+
+    #modalCrearOficio .hamster__limb--fr {
+        animation: oficioHamsterFRLimb var(--dur) linear infinite;
+        background: linear-gradient(hsl(30, 90%, 80%) 80%, hsl(0, 90%, 75%) 80%);
+        transform: rotate(15deg) translateZ(-1px);
+    }
+
+    #modalCrearOficio .hamster__limb--fl {
+        animation: oficioHamsterFLLimb var(--dur) linear infinite;
+        background: linear-gradient(hsl(30, 90%, 90%) 80%, hsl(0, 90%, 85%) 80%);
+        transform: rotate(15deg);
+    }
+
+    #modalCrearOficio .hamster__limb--br,
+    #modalCrearOficio .hamster__limb--bl {
+        border-radius: 0.75em 0.75em 0 0;
+        clip-path: polygon(0 0, 100% 0, 100% 30%, 70% 90%, 70% 100%, 30% 100%, 40% 90%, 0% 30%);
+        top: 1em;
+        left: 2.8em;
+        width: 1.5em;
+        height: 2.5em;
+        transform-origin: 50% 30%;
+    }
+
+    #modalCrearOficio .hamster__limb--br {
+        animation: oficioHamsterBRLimb var(--dur) linear infinite;
+        background: linear-gradient(hsl(30, 90%, 80%) 90%, hsl(0, 90%, 75%) 90%);
+        transform: rotate(-25deg) translateZ(-1px);
+    }
+
+    #modalCrearOficio .hamster__limb--bl {
+        animation: oficioHamsterBLLimb var(--dur) linear infinite;
+        background: linear-gradient(hsl(30, 90%, 90%) 90%, hsl(0, 90%, 85%) 90%);
+        transform: rotate(-25deg);
+    }
+
+    #modalCrearOficio .hamster__tail {
+        animation: oficioHamsterTail var(--dur) linear infinite;
+        background: hsl(0, 90%, 85%);
+        border-radius: 0.25em 50% 50% 0.25em;
+        box-shadow: 0 -0.2em 0 hsl(0, 90%, 75%) inset;
+        top: 1.5em;
+        right: -0.5em;
+        width: 1em;
+        height: 0.5em;
+        transform: rotate(30deg) translateZ(-1px);
+        transform-origin: 0.25em 0.25em;
+    }
+
+    #modalCrearOficio .spoke {
+        animation: oficioSpoke var(--dur) linear infinite;
+        background: radial-gradient(100% 100% at center, hsl(0, 0%, 60%) 4.8%, hsla(0, 0%, 60%, 0) 5%),
+            linear-gradient(hsla(0, 0%, 55%, 0) 46.9%, hsl(0, 0%, 65%) 47% 52.9%, hsla(0, 0%, 65%, 0) 53%) 50% 50% / 99% 99% no-repeat;
+    }
+
+    @keyframes oficioHamster {
+        from, to {
+            transform: rotate(4deg) translate(-0.8em, 1.85em);
+        }
+
+        50% {
+            transform: rotate(0) translate(-0.8em, 1.85em);
+        }
+    }
+
+    @keyframes oficioHamsterHead {
+        from, 25%, 50%, 75%, to { transform: rotate(0); }
+        12.5%, 37.5%, 62.5%, 87.5% { transform: rotate(8deg); }
+    }
+
+    @keyframes oficioHamsterEye {
+        from, 90%, to { transform: scaleY(1); }
+        95% { transform: scaleY(0); }
+    }
+
+    @keyframes oficioHamsterEar {
+        from, 25%, 50%, 75%, to { transform: rotate(0); }
+        12.5%, 37.5%, 62.5%, 87.5% { transform: rotate(12deg); }
+    }
+
+    @keyframes oficioHamsterBody {
+        from, 25%, 50%, 75%, to { transform: rotate(0); }
+        12.5%, 37.5%, 62.5%, 87.5% { transform: rotate(-2deg); }
+    }
+
+    @keyframes oficioHamsterFRLimb {
+        from, 25%, 50%, 75%, to { transform: rotate(50deg) translateZ(-1px); }
+        12.5%, 37.5%, 62.5%, 87.5% { transform: rotate(-30deg) translateZ(-1px); }
+    }
+
+    @keyframes oficioHamsterFLLimb {
+        from, 25%, 50%, 75%, to { transform: rotate(-30deg); }
+        12.5%, 37.5%, 62.5%, 87.5% { transform: rotate(50deg); }
+    }
+
+    @keyframes oficioHamsterBRLimb {
+        from, 25%, 50%, 75%, to { transform: rotate(-60deg) translateZ(-1px); }
+        12.5%, 37.5%, 62.5%, 87.5% { transform: rotate(20deg) translateZ(-1px); }
+    }
+
+    @keyframes oficioHamsterBLLimb {
+        from, 25%, 50%, 75%, to { transform: rotate(20deg); }
+        12.5%, 37.5%, 62.5%, 87.5% { transform: rotate(-60deg); }
+    }
+
+    @keyframes oficioHamsterTail {
+        from, 25%, 50%, 75%, to { transform: rotate(30deg) translateZ(-1px); }
+        12.5%, 37.5%, 62.5%, 87.5% { transform: rotate(10deg) translateZ(-1px); }
+    }
+
+    @keyframes oficioSpoke {
+        from { transform: rotate(0); }
+        to { transform: rotate(-1turn); }
+    }
+
     #modalTurnar .coord-item {
         cursor: pointer;
         transition: .15s ease;
