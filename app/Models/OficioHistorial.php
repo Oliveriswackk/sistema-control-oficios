@@ -8,6 +8,12 @@ class OficioHistorial extends Model
 {
     protected $table = 'oficio_historial';
 
+    public const TIPO_ACTOR_HUMANO = 'humano';
+
+    public const TIPO_ACTOR_PROCESO = 'proceso';
+
+    public const TIPO_ACTOR_MIGRACION = 'migracion';
+
     protected $fillable = [
         'oficio_id',
         'usuario_id',
@@ -17,6 +23,17 @@ class OficioHistorial extends Model
         'estado_nuevo_id',
         'entidad_relacionada',
         'entidad_relacionada_id',
+        'tipo_actor',
+        'cambios',
+    ];
+
+    protected $casts = [
+        'cambios' => 'array',
+    ];
+
+    protected $hidden = [
+        'tipo_actor',
+        'cambios',
     ];
 
     /*

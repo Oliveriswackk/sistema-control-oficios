@@ -24,11 +24,18 @@ use App\Models\FolioReservado;
 use App\Models\Tag;
 use App\Models\NotificacionTurnado;
 use App\Models\TipoParticipacion;
+use App\Models\OficioHistorial;
 use App\Jobs\DetectarRebotesJob;
 use Carbon\Carbon;
 
 class OficioController extends Controller
 {
+    private const CAMPOS_SENSIBLES_HISTORIAL = [
+        'descripcion',
+        'link_documento',
+        'link_drive',
+    ];
+
     private const ERROR_RELACION_CIRCULAR =
         'No se puede guardar la relación porque el antecedente seleccionado produciría o pertenece a una relación circular.';
 
@@ -552,106 +559,136 @@ class OficioController extends Controller
                 );
             }
 
+            $tagsIds = [];
+
+            if ($request->filled('tags')) {
+                foreach (explode(',', $request->tags) as $tag) {
+                    $tag = trim($tag);
+
+                    if (!$tag) {
+                        continue;
+                    }
+
+                    $tagModel = Tag::firstOrCreate([
+                        'nombre' => mb_strtolower($tag),
+                    ]);
+
+                    $tagsIds[] = $tagModel->id;
+                }
+
+                $nuevoOficio->tags()->sync($tagsIds);
+            }
+
+            $atributosIniciales = array_intersect_key(
+                $nuevoOficio->getAttributes(),
+                array_flip($nuevoOficio->getFillable())
+            );
+            $cambiosIniciales = $this->construirCambios(
+                [],
+                $atributosIniciales,
+                $nuevoOficio->es_sensible
+            );
+
+            if ($tagsIds) {
+                $cambiosIniciales['tags'] = [
+                    'anterior' => [],
+                    'nuevo' => array_values($tagsIds),
+                ];
+            }
+
+            $nuevoOficio->registrarEvento(
+                'oficio_creado',
+                'Oficio creado desde interfaz web',
+                null,
+                $nuevoOficio->estado_id,
+                $nuevoOficio->respuesta_a_oficio_id
+                    ? Oficio::class
+                    : null,
+                $nuevoOficio->respuesta_a_oficio_id
+                    ? (int) $nuevoOficio->respuesta_a_oficio_id
+                    : null,
+                null,
+                $cambiosIniciales
+            );
+
+            if ($request->input('tipo_relacion') === 'nueva') {
+                $nuevoOficio->confirmarRelacionNueva();
+            }
+
+            if (
+                (int) $nuevoOficio->tipo_oficio_id === 1 &&
+                $nuevoOficio->requiere_respuesta
+            ) {
+                $estadoAnterior = $nuevoOficio->estado_id;
+
+                $nuevoOficio->update([
+                    'estado_id' => EstadoOficio::EN_SEGUIMIENTO,
+                ]);
+
+                $nuevoOficio->registrarEvento(
+                    'oficio_en_seguimiento',
+                    'El oficio enviado requiere respuesta y queda en seguimiento.',
+                    $estadoAnterior,
+                    EstadoOficio::EN_SEGUIMIENTO,
+                    null,
+                    null,
+                    OficioHistorial::TIPO_ACTOR_PROCESO
+                );
+            }
+
+            if ($nuevoOficio->respuesta_a_oficio_id) {
+                $padre = Oficio::find(
+                    $nuevoOficio->respuesta_a_oficio_id
+                );
+
+                if (
+                    $padre &&
+                    !$padre->es_sensible &&
+                    $padre->requiere_respuesta
+                ) {
+                    $pendientes = $padre->turnados()
+                        ->whereHas('tipoParticipacion', function ($query) {
+                            $query->where('implica_responsabilidad', true);
+                        })
+                        ->whereHas('estadoTurnado', function ($query) {
+                            $query->whereNotIn('clave', [
+                                \App\Models\EstadoTurnado::ATENDIDO,
+                                \App\Models\EstadoTurnado::COMUNICADO_EXTERNAMENTE,
+                                \App\Models\EstadoTurnado::CERRADO,
+                            ]);
+                        })
+                        ->exists();
+
+                    if (!$pendientes) {
+                        $estadoAnterior = $padre->estado_id;
+
+                        $padre->update([
+                            'estado_id' => EstadoOficio::CERRADO,
+                            'cerrado_en' => now(),
+                        ]);
+
+                        $padre->registrarEvento(
+                            'oficio_cerrado_automaticamente',
+                            'El oficio fue cerrado automáticamente al registrar una respuesta y quedar atendidos todos los responsables.',
+                            $estadoAnterior,
+                            EstadoOficio::CERRADO,
+                            Oficio::class,
+                            (int) $nuevoOficio->id,
+                            OficioHistorial::TIPO_ACTOR_PROCESO,
+                            [
+                                'cerrado_en' => [
+                                    'anterior' => null,
+                                    'nuevo' => $padre->cerrado_en,
+                                ],
+                            ]
+                        );
+                    }
+                }
+            }
+
             return $nuevoOficio;
 
         });
-
-
-        if ($request->filled('tags')) {
-
-            $tagsIds = [];
-
-            foreach (explode(',', $request->tags) as $tag) {
-
-                $tag = trim($tag);
-
-                if (!$tag) {
-                    continue;
-                }
-
-                $tagModel = Tag::firstOrCreate([
-                    'nombre' => mb_strtolower($tag),
-                ]);
-
-                $tagsIds[] = $tagModel->id;
-            }
-
-            $oficio->tags()->sync($tagsIds);
-        }
-
-        $oficio->registrarEvento(
-            'oficio_creado',
-            'Oficio creado desde interfaz web'
-        );
-
-        if ($request->input('tipo_relacion') === 'nueva') {
-            $oficio->confirmarRelacionNueva();
-        }
-
-        if (
-            (int) $oficio->tipo_oficio_id === 1 &&
-            $oficio->requiere_respuesta
-        ) {
-
-            $oficio->update([
-                'estado_id' => EstadoOficio::EN_SEGUIMIENTO,
-            ]);
-
-            $oficio->historial()->create([
-                'usuario_id' => auth()->id(),
-                'accion' => 'oficio_en_seguimiento',
-                'descripcion' =>
-                    'El oficio enviado requiere respuesta y queda en seguimiento.',
-                'estado_anterior_id' => EstadoOficio::REGISTRADO,
-                'estado_nuevo_id' => EstadoOficio::EN_SEGUIMIENTO,
-            ]);
-        }
-
-        if ($oficio->respuesta_a_oficio_id) {
-
-            $padre = Oficio::find(
-                $oficio->respuesta_a_oficio_id
-            );
-
-            if (
-                $padre &&
-                !$padre->es_sensible &&
-                $padre->requiere_respuesta
-            ) {
-
-                $pendientes = $padre->turnados()
-                    ->whereHas('tipoParticipacion', function ($query) {
-                        $query->where('implica_responsabilidad', true);
-                    })
-                    ->whereHas('estadoTurnado', function ($query) {
-                        $query->whereNotIn('clave', [
-                            \App\Models\EstadoTurnado::ATENDIDO,
-                            \App\Models\EstadoTurnado::COMUNICADO_EXTERNAMENTE,
-                            \App\Models\EstadoTurnado::CERRADO,
-                        ]);
-                    })
-                    ->exists();
-
-                if (!$pendientes) {
-
-                    $estadoAnterior = $padre->estado_id;
-
-                    $padre->update([
-                        'estado_id' => EstadoOficio::CERRADO,
-                        'cerrado_en' => now(),
-                    ]);
-
-                    $padre->historial()->create([
-                        'usuario_id' => auth()->id(),
-                        'accion' => 'oficio_cerrado_automaticamente',
-                        'descripcion' =>
-                            'El oficio fue cerrado automáticamente al registrar una respuesta y quedar atendidos todos los responsables.',
-                        'estado_anterior_id' => $estadoAnterior,
-                        'estado_nuevo_id' => EstadoOficio::CERRADO,
-                    ]);
-                }
-            }
-        }
 
         if ($request->ajax()) {
 
@@ -734,6 +771,7 @@ class OficioController extends Controller
         }
 
         $estadoAnterior = $oficioOriginal->estado_id;
+        $cerradoAnterior = $oficioOriginal->cerrado_en;
 
         $oficioOriginal->update([
             'estado_id' => EstadoOficio::CERRADO,
@@ -749,7 +787,14 @@ class OficioController extends Controller
             $estadoAnterior,
             EstadoOficio::CERRADO,
             Oficio::class,
-            (int) $respuesta->id
+            (int) $respuesta->id,
+            OficioHistorial::TIPO_ACTOR_PROCESO,
+            [
+                'cerrado_en' => [
+                    'anterior' => $cerradoAnterior,
+                    'nuevo' => $oficioOriginal->cerrado_en,
+                ],
+            ]
         );
     }
 
@@ -787,6 +832,7 @@ class OficioController extends Controller
 
             $estadoAnterior = $oficio->estado_id;
             $requiereRespuesta = (bool) $oficio->requiere_respuesta;
+            $cerradoAnterior = $oficio->cerrado_en;
             $estadoNuevo = $requiereRespuesta
                 ? EstadoOficio::EN_SEGUIMIENTO
                 : EstadoOficio::CERRADO;
@@ -801,7 +847,16 @@ class OficioController extends Controller
                 Oficio::ACCION_MARCADO_COMO_ENVIADO,
                 'El oficio sensible fue marcado como enviado.',
                 $estadoAnterior,
-                $estadoNuevo
+                $estadoNuevo,
+                null,
+                null,
+                OficioHistorial::TIPO_ACTOR_HUMANO,
+                [
+                    'cerrado_en' => [
+                        'anterior' => $cerradoAnterior,
+                        'nuevo' => $oficio->cerrado_en,
+                    ],
+                ]
             );
 
             return true;
@@ -994,18 +1049,61 @@ class OficioController extends Controller
             );
         }
 
-        $oficio->update($datosActualizacion);
+        DB::transaction(function () use (
+            $oficio,
+            $datosActualizacion,
+            $tipoRelacion
+        ): void {
+            $atributosAnteriores = [];
 
-        $oficio->historial()->create([
-            'usuario_id' => auth()->id(),
-            'accion' => 'oficio_editado',
-            'descripcion' =>
+            foreach (array_keys($datosActualizacion) as $atributo) {
+                $atributosAnteriores[$atributo] =
+                    $oficio->getAttribute($atributo);
+            }
+
+            $respuestaAnterior = $oficio->respuesta_a_oficio_id;
+            $eraSensible = (bool) $oficio->es_sensible;
+
+            $oficio->update($datosActualizacion);
+
+            $atributosNuevos = [];
+
+            foreach (array_keys($datosActualizacion) as $atributo) {
+                $atributosNuevos[$atributo] =
+                    $oficio->getAttribute($atributo);
+            }
+
+            $cambios = $this->construirCambios(
+                $atributosAnteriores,
+                $atributosNuevos,
+                $eraSensible || (bool) $oficio->es_sensible
+            );
+
+            $respuestaNueva = $oficio->respuesta_a_oficio_id;
+            $relacionCambio = (int) $respuestaAnterior !==
+                (int) $respuestaNueva;
+
+            $oficio->registrarEvento(
+                'oficio_editado',
                 'Se actualizaron datos generales del oficio',
-        ]);
+                null,
+                null,
+                $relacionCambio && ($respuestaNueva || $respuestaAnterior)
+                    ? Oficio::class
+                    : null,
+                $respuestaNueva
+                    ? (int) $respuestaNueva
+                    : ($respuestaAnterior
+                        ? (int) $respuestaAnterior
+                        : null),
+                null,
+                $cambios
+            );
 
-        if ($tipoRelacion === 'nueva') {
-            $oficio->confirmarRelacionNueva();
-        }
+            if ($tipoRelacion === 'nueva') {
+                $oficio->confirmarRelacionNueva();
+            }
+        });
 
         return response()->json([
             'success' => true,
@@ -1270,6 +1368,8 @@ class OficioController extends Controller
             $estadoEnAtencion,
             $estadoCerrado
         ) {
+            $turnadosAnterioresIds = [];
+            $turnadosNuevosIds = [];
 
             /*
             |--------------------------------------------------------------------------
@@ -1293,20 +1393,36 @@ class OficioController extends Controller
                     ->get();
 
                 foreach ($turnadosActuales as $turnadoAnterior) {
+                    $estadoTurnadoAnterior =
+                        $turnadoAnterior->estado_turnado_id;
+                    $cerradoAnterior = $turnadoAnterior->cerrado_en;
 
                     $turnadoAnterior->update([
                         'estado_turnado_id' => $estadoCerrado->id,
                         'cerrado_en' => now(),
                     ]);
 
-                    $oficio->historial()->create([
-                        'usuario_id' => auth()->id(),
-                        'accion' => 'turnado_returnado',
-                        'descripcion' =>
-                            'El turnado fue returnado y sustituido por un nuevo turnado.',
-                        'entidad_relacionada' => Turnado::class,
-                        'entidad_relacionada_id' => $turnadoAnterior->id,
-                    ]);
+                    $turnadosAnterioresIds[] = (int) $turnadoAnterior->id;
+
+                    $oficio->registrarEvento(
+                        'turnado_returnado',
+                        'El turnado fue returnado y sustituido por un nuevo turnado.',
+                        null,
+                        null,
+                        Turnado::class,
+                        (int) $turnadoAnterior->id,
+                        OficioHistorial::TIPO_ACTOR_HUMANO,
+                        [
+                            'estado_turnado_id' => [
+                                'anterior' => $estadoTurnadoAnterior,
+                                'nuevo' => $turnadoAnterior->estado_turnado_id,
+                            ],
+                            'cerrado_en' => [
+                                'anterior' => $cerradoAnterior,
+                                'nuevo' => $turnadoAnterior->cerrado_en,
+                            ],
+                        ]
+                    );
                 }
             }
 
@@ -1327,6 +1443,7 @@ class OficioController extends Controller
                     'es_principal' => false,
                     'observaciones' => $request->observaciones,
                 ]);
+                $turnadosNuevosIds[] = (int) $turnado->id;
 
                 $notificacion = NotificacionTurnado::create([
                     'turnado_id' => $turnado->id,
@@ -1350,17 +1467,29 @@ class OficioController extends Controller
                 'estado_id' => EstadoOficio::TURNADO,
             ]);
 
-            $oficio->historial()->create([
-                'usuario_id' => auth()->id(),
-                'accion' => $esReturnado
+            $oficio->registrarEvento(
+                $esReturnado
                     ? 'oficio_returnado'
                     : 'oficio_turnado',
-                'descripcion' => $esReturnado
+                $esReturnado
                     ? 'Se registró un returnado y se generó un nuevo turnado.'
                     : 'Se registró un nuevo turnado.',
-                'estado_anterior_id' => $estadoAnterior,
-                'estado_nuevo_id' => EstadoOficio::TURNADO,
-            ]);
+                $estadoAnterior,
+                EstadoOficio::TURNADO,
+                count($turnadosNuevosIds) === 1
+                    ? Turnado::class
+                    : null,
+                count($turnadosNuevosIds) === 1
+                    ? $turnadosNuevosIds[0]
+                    : null,
+                OficioHistorial::TIPO_ACTOR_HUMANO,
+                [
+                    'turnados' => [
+                        'anterior' => $turnadosAnterioresIds,
+                        'nuevo' => $turnadosNuevosIds,
+                    ],
+                ]
+            );
 
             return $turnados;
         });
@@ -1494,75 +1623,144 @@ class OficioController extends Controller
     // SCO
     private function procesarAtendido(Turnado $turnado, int $usuarioId)
     {
-        if ($turnado->atendido_en) {
-            return;
-        }
+        DB::transaction(function () use ($turnado, $usuarioId): void {
+            $turnado = Turnado::query()
+                ->whereKey($turnado->id)
+                ->lockForUpdate()
+                ->firstOrFail();
 
-        if (
-            $turnado->estadoTurnado &&
-            $turnado->estadoTurnado->clave === \App\Models\EstadoTurnado::CERRADO
-        ) {
-            return;
-        }
+            if ($turnado->atendido_en) {
+                return;
+            }
 
-        $turnado->update([
-            'estado_turnado_id' => 3,
-            'atendido_en' => now(),
-        ]);
+            if (
+                $turnado->estadoTurnado &&
+                $turnado->estadoTurnado->clave === \App\Models\EstadoTurnado::CERRADO
+            ) {
+                return;
+            }
 
-        $oficio = $turnado->oficio;
+            $estadoTurnadoAnterior = $turnado->estado_turnado_id;
+            $atendidoAnterior = $turnado->atendido_en;
 
-        $oficio->historial()->create([
-            'usuario_id' => $usuarioId,
-            'accion' => 'turnado_atendido',
-            'descripcion' => 'El responsable marcó el turnado como atendido.',
-        ]);
+            $turnado->update([
+                'estado_turnado_id' => 3,
+                'atendido_en' => now(),
+            ]);
 
-        if ($oficio->estado_id === EstadoOficio::CERRADO) {
-            return;
-        }
+            $oficio = Oficio::query()
+                ->whereKey($turnado->oficio_id)
+                ->lockForUpdate()
+                ->firstOrFail();
 
-        $pendientes = $this->tieneResponsablesPendientes($oficio);
+            $oficio->registrarEvento(
+                'turnado_atendido',
+                'El responsable marcó el turnado como atendido.',
+                null,
+                null,
+                Turnado::class,
+                (int) $turnado->id,
+                OficioHistorial::TIPO_ACTOR_HUMANO,
+                [
+                    'estado_turnado_id' => [
+                        'anterior' => $estadoTurnadoAnterior,
+                        'nuevo' => $turnado->estado_turnado_id,
+                    ],
+                    'atendido_en' => [
+                        'anterior' => $atendidoAnterior,
+                        'nuevo' => $turnado->atendido_en,
+                    ],
+                ],
+                $usuarioId
+            );
 
-        if ($pendientes) {
+            if ($oficio->estado_id === EstadoOficio::CERRADO) {
+                return;
+            }
+
+            $pendientes = $this->tieneResponsablesPendientes($oficio);
+
+            if ($pendientes) {
+                $estadoAnterior = $oficio->estado_id;
+
+                $oficio->update([
+                    'estado_id' => EstadoOficio::EN_SEGUIMIENTO,
+                ]);
+
+                if ($estadoAnterior !== EstadoOficio::EN_SEGUIMIENTO) {
+                    $oficio->registrarEvento(
+                        'oficio_en_seguimiento',
+                        'El oficio continúa en seguimiento porque hay responsables pendientes.',
+                        $estadoAnterior,
+                        EstadoOficio::EN_SEGUIMIENTO,
+                        null,
+                        null,
+                        OficioHistorial::TIPO_ACTOR_PROCESO,
+                        [],
+                        $usuarioId
+                    );
+                }
+
+                return;
+            }
+
+            $tieneRespuesta = Oficio::where(
+                'respuesta_a_oficio_id',
+                $oficio->id
+            )->exists();
+
+            if (
+                !$oficio->requiere_respuesta ||
+                $tieneRespuesta
+            ) {
+                $estadoAnterior = $oficio->estado_id;
+                $cerradoAnterior = $oficio->cerrado_en;
+
+                $oficio->update([
+                    'estado_id' => EstadoOficio::CERRADO,
+                    'cerrado_en' => now(),
+                ]);
+
+                $oficio->registrarEvento(
+                    'oficio_cerrado_automaticamente',
+                    'Oficio cerrado automáticamente al quedar atendidos o comunicados externamente todos los responsables y cumplirse las condiciones de cierre.',
+                    $estadoAnterior,
+                    EstadoOficio::CERRADO,
+                    null,
+                    null,
+                    OficioHistorial::TIPO_ACTOR_PROCESO,
+                    [
+                        'cerrado_en' => [
+                            'anterior' => $cerradoAnterior,
+                            'nuevo' => $oficio->cerrado_en,
+                        ],
+                    ],
+                    $usuarioId
+                );
+
+                return;
+            }
+
+            $estadoAnterior = $oficio->estado_id;
+
             $oficio->update([
                 'estado_id' => EstadoOficio::EN_SEGUIMIENTO,
             ]);
 
-            return;
-        }
-
-        $tieneRespuesta = Oficio::where(
-            'respuesta_a_oficio_id',
-            $oficio->id
-        )->exists();
-
-        if (
-            !$oficio->requiere_respuesta ||
-            $tieneRespuesta
-        ) {
-            $estadoAnterior = $oficio->estado_id;
-
-            $oficio->update([
-                'estado_id' => EstadoOficio::CERRADO,
-                'cerrado_en' => now(),
-            ]);
-
-            $oficio->historial()->create([
-                'usuario_id' => $usuarioId,
-                'accion' => 'oficio_cerrado_automaticamente',
-                'descripcion' =>
-                    'Oficio cerrado automáticamente al quedar atendidos o comunicados externamente todos los responsables y cumplirse las condiciones de cierre.',
-                'estado_anterior_id' => $estadoAnterior,
-                'estado_nuevo_id' => EstadoOficio::CERRADO,
-            ]);
-
-            return;
-        }
-
-        $oficio->update([
-            'estado_id' => EstadoOficio::EN_SEGUIMIENTO,
-        ]);
+            if ($estadoAnterior !== EstadoOficio::EN_SEGUIMIENTO) {
+                $oficio->registrarEvento(
+                    'oficio_en_seguimiento',
+                    'El oficio continúa en seguimiento hasta registrar una respuesta.',
+                    $estadoAnterior,
+                    EstadoOficio::EN_SEGUIMIENTO,
+                    null,
+                    null,
+                    OficioHistorial::TIPO_ACTOR_PROCESO,
+                    [],
+                    $usuarioId
+                );
+            }
+        });
     }
 
 
@@ -1695,70 +1893,130 @@ class OficioController extends Controller
 
         $turnado = $notificacion->turnado;
 
-        $notificacion->update([
-            'estado' => NotificacionTurnado::ESTADO_ENVIADO_MANUAL,
-            'notificado_manualmente_en' => now(),
-            'notificado_manualmente_por_id' => auth()->id(),
-        ]);
+        DB::transaction(function () use ($notificacion, $turnado): void {
+            $notificacionEstadoAnterior = $notificacion->estado;
+            $notificadoEnAnterior = $notificacion->notificado_manualmente_en;
+            $notificadoPorAnterior =
+                $notificacion->notificado_manualmente_por_id;
 
-        if (!in_array(
-            $turnado->estadoTurnado->clave,
-            [
-                \App\Models\EstadoTurnado::ATENDIDO,
-                \App\Models\EstadoTurnado::CERRADO,
-            ],
-            true
-        )) {
-            $estadoExterno = \App\Models\EstadoTurnado::where(
-                'clave',
-                \App\Models\EstadoTurnado::COMUNICADO_EXTERNAMENTE
-            )->firstOrFail();
-
-            $turnado->update([
-                'estado_turnado_id' => $estadoExterno->id,
+            $notificacion->update([
+                'estado' => NotificacionTurnado::ESTADO_ENVIADO_MANUAL,
+                'notificado_manualmente_en' => now(),
+                'notificado_manualmente_por_id' => auth()->id(),
             ]);
 
-            /*
-            * Solo el Responsable Operativo participa
-            * en la condición de cierre del oficio.
-            */
-            if ($turnado->tipoParticipacion?->implica_responsabilidad) {
+            $notificacion->turnado->oficio->registrarEvento(
+                'notificacion_comunicada_manualmente',
+                'La notificación del turnado fue registrada como comunicación externa.',
+                null,
+                null,
+                NotificacionTurnado::class,
+                (int) $notificacion->id,
+                OficioHistorial::TIPO_ACTOR_HUMANO,
+                [
+                    'estado_notificacion' => [
+                        'anterior' => $notificacionEstadoAnterior,
+                        'nuevo' => $notificacion->estado,
+                    ],
+                    'notificado_manualmente_en' => [
+                        'anterior' => $notificadoEnAnterior,
+                        'nuevo' => $notificacion->notificado_manualmente_en,
+                    ],
+                    'notificado_manualmente_por_id' => [
+                        'anterior' => $notificadoPorAnterior,
+                        'nuevo' => $notificacion->notificado_manualmente_por_id,
+                    ],
+                ]
+            );
 
-                $oficio = $turnado->oficio;
+            if (!in_array(
+                $turnado->estadoTurnado->clave,
+                [
+                    \App\Models\EstadoTurnado::ATENDIDO,
+                    \App\Models\EstadoTurnado::CERRADO,
+                ],
+                true
+            )) {
+                $estadoExterno = \App\Models\EstadoTurnado::where(
+                    'clave',
+                    \App\Models\EstadoTurnado::COMUNICADO_EXTERNAMENTE
+                )->firstOrFail();
 
-                if (
-                    $oficio->estado_id !== EstadoOficio::CERRADO &&
-                    $oficio->estado_id !== EstadoOficio::CANCELADO &&
-                    !$this->tieneResponsablesPendientes($oficio)
-                ) {
-                    $tieneRespuesta = Oficio::where(
-                        'respuesta_a_oficio_id',
-                        $oficio->id
-                    )->exists();
+                $estadoTurnadoAnterior = $turnado->estado_turnado_id;
+
+                $turnado->update([
+                    'estado_turnado_id' => $estadoExterno->id,
+                ]);
+
+                $turnado->oficio->registrarEvento(
+                    'turnado_comunicado_externamente',
+                    'El turnado fue marcado como comunicado externamente.',
+                    null,
+                    null,
+                    Turnado::class,
+                    (int) $turnado->id,
+                    OficioHistorial::TIPO_ACTOR_HUMANO,
+                    [
+                        'estado_turnado_id' => [
+                            'anterior' => $estadoTurnadoAnterior,
+                            'nuevo' => $turnado->estado_turnado_id,
+                        ],
+                        'notificacion_id' => [
+                            'anterior' => null,
+                            'nuevo' => (int) $notificacion->id,
+                        ],
+                    ]
+                );
+
+                /*
+                * Solo el Responsable Operativo participa
+                * en la condición de cierre del oficio.
+                */
+                if ($turnado->tipoParticipacion?->implica_responsabilidad) {
+                    $oficio = $turnado->oficio;
 
                     if (
-                        !$oficio->requiere_respuesta ||
-                        $tieneRespuesta
+                        $oficio->estado_id !== EstadoOficio::CERRADO &&
+                        $oficio->estado_id !== EstadoOficio::CANCELADO &&
+                        !$this->tieneResponsablesPendientes($oficio)
                     ) {
-                        $estadoAnterior = $oficio->estado_id;
+                        $tieneRespuesta = Oficio::where(
+                            'respuesta_a_oficio_id',
+                            $oficio->id
+                        )->exists();
 
-                        $oficio->update([
-                            'estado_id' => EstadoOficio::CERRADO,
-                            'cerrado_en' => now(),
-                        ]);
+                        if (
+                            !$oficio->requiere_respuesta ||
+                            $tieneRespuesta
+                        ) {
+                            $estadoAnterior = $oficio->estado_id;
+                            $cerradoAnterior = $oficio->cerrado_en;
 
-                        $oficio->historial()->create([
-                            'usuario_id' => auth()->id(),
-                            'accion' => 'oficio_cerrado_automaticamente',
-                            'descripcion' =>
+                            $oficio->update([
+                                'estado_id' => EstadoOficio::CERRADO,
+                                'cerrado_en' => now(),
+                            ]);
+
+                            $oficio->registrarEvento(
+                                'oficio_cerrado_automaticamente',
                                 'Oficio cerrado automáticamente al quedar atendidos o comunicados externamente todos los responsables y cumplirse las condiciones de cierre.',
-                            'estado_anterior_id' => $estadoAnterior,
-                            'estado_nuevo_id' => EstadoOficio::CERRADO,
-                        ]);
+                                $estadoAnterior,
+                                EstadoOficio::CERRADO,
+                                null,
+                                null,
+                                OficioHistorial::TIPO_ACTOR_PROCESO,
+                                [
+                                    'cerrado_en' => [
+                                        'anterior' => $cerradoAnterior,
+                                        'nuevo' => $oficio->cerrado_en,
+                                    ],
+                                ]
+                            );
+                        }
                     }
                 }
             }
-        }
+        });
 
         return back()->with(
             'success',
@@ -1776,10 +2034,47 @@ class OficioController extends Controller
     {
         $this->authorize('cancelar', $oficio);
 
-        if (in_array($oficio->estado_id, [
-            EstadoOficio::CERRADO,
-            EstadoOficio::CANCELADO,
-        ])) {
+        $cancelado = DB::transaction(function () use ($oficio): bool {
+            $oficio = Oficio::query()
+                ->whereKey($oficio->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if (in_array($oficio->estado_id, [
+                EstadoOficio::CERRADO,
+                EstadoOficio::CANCELADO,
+            ])) {
+                return false;
+            }
+
+            $estadoAnterior = $oficio->estado_id;
+            $canceladoAnterior = $oficio->cancelado_en;
+
+            $oficio->update([
+                'estado_id' => EstadoOficio::CANCELADO,
+                'cancelado_en' => now(),
+            ]);
+
+            $oficio->registrarEvento(
+                'oficio_cancelado',
+                'Oficio cancelado manualmente.',
+                $estadoAnterior,
+                EstadoOficio::CANCELADO,
+                null,
+                null,
+                OficioHistorial::TIPO_ACTOR_HUMANO,
+                [
+                    'cancelado_en' => [
+                        'anterior' => $canceladoAnterior,
+                        'nuevo' => $oficio->cancelado_en,
+                    ],
+                ]
+            );
+
+            return true;
+        });
+
+        if (!$cancelado) {
             return response()->json([
                 'success' => false,
                 'message' =>
@@ -1787,26 +2082,89 @@ class OficioController extends Controller
             ], 422);
         }
 
-        $estadoAnterior = $oficio->estado_id;
-
-        $oficio->update([
-            'estado_id' => EstadoOficio::CANCELADO,
-            'cancelado_en' => now(),
-        ]);
-
-        $oficio->historial()->create([
-            'usuario_id' => auth()->id(),
-            'accion' => 'oficio_cancelado',
-            'descripcion' => 'Oficio cancelado manualmente.',
-            'estado_anterior_id' => $estadoAnterior,
-            'estado_nuevo_id' => EstadoOficio::CANCELADO,
-        ]);
-
         return response()->json([
             'success' => true,
             'message' =>
                 'Oficio cancelado correctamente',
         ]);
+    }
+
+    private function construirCambios(
+        array $anteriores,
+        array $nuevos,
+        bool $redactar = false
+    ): array {
+        $cambios = [];
+        $atributos = array_unique(array_merge(
+            array_keys($anteriores),
+            array_keys($nuevos)
+        ));
+
+        foreach ($atributos as $atributo) {
+            $anterior = $this->normalizarValorHistorial(
+                $anteriores[$atributo] ?? null,
+                $atributo
+            );
+            $nuevo = $this->normalizarValorHistorial(
+                $nuevos[$atributo] ?? null,
+                $atributo
+            );
+
+            if ($anterior === $nuevo) {
+                continue;
+            }
+
+            if (
+                is_scalar($anterior) &&
+                is_scalar($nuevo) &&
+                $anterior !== null &&
+                $nuevo !== null &&
+                is_numeric($anterior) &&
+                is_numeric($nuevo) &&
+                $anterior == $nuevo
+            ) {
+                continue;
+            }
+
+            $cambios[$atributo] = $redactar &&
+                in_array(
+                    $atributo,
+                    self::CAMPOS_SENSIBLES_HISTORIAL,
+                    true
+                )
+                ? ['redactado' => true]
+                : [
+                    'anterior' => $anterior,
+                    'nuevo' => $nuevo,
+                ];
+        }
+
+        return $cambios;
+    }
+
+    private function normalizarValorHistorial(
+        mixed $valor,
+        string $atributo
+    ): mixed {
+        if ($valor instanceof \DateTimeInterface) {
+            return in_array($atributo, [
+                'fecha_oficio',
+                'fecha_recepcion',
+                'fecha_limite',
+            ], true)
+                ? $valor->format('Y-m-d')
+                : $valor->format('Y-m-d H:i:s');
+        }
+
+        if (
+            $valor !== null &&
+            str_ends_with($atributo, '_id') &&
+            is_numeric($valor)
+        ) {
+            return (int) $valor;
+        }
+
+        return $valor;
     }
 
 

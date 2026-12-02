@@ -332,9 +332,29 @@ class ImportarOficiosService
                     $tipoOficio === self::TIPO_ENVIADO &&
                     (int) $oficioExistente->coordinacion_origen_id !== (int) $coordinacionId
                 ) {
+                    $coordinacionAnterior =
+                        $oficioExistente->coordinacion_origen_id;
+
                     $oficioExistente->update([
                         'coordinacion_origen_id' => $coordinacionId,
                     ]);
+
+                    $oficioExistente->registrarEvento(
+                        'oficio_coordinacion_corregida',
+                        'Se corrigió la coordinación de origen durante la importación histórica.',
+                        null,
+                        null,
+                        Coordinacion::class,
+                        (int) $coordinacionId,
+                        \App\Models\OficioHistorial::TIPO_ACTOR_MIGRACION,
+                        [
+                            'coordinacion_origen_id' => [
+                                'anterior' => $coordinacionAnterior,
+                                'nuevo' => (int) $coordinacionId,
+                            ],
+                        ],
+                        self::USUARIO_MIGRACION
+                    );
 
                     $resultado['estadisticas']['Enviados']['coordinaciones_corregidas']++;
                 }
@@ -442,6 +462,31 @@ class ImportarOficiosService
                 'cerrado_en' => null,
                 'cancelado_en' => null,
             ]);
+
+            $oficio->registrarEvento(
+                'oficio_importado',
+                'Oficio histórico importado desde CSV.',
+                null,
+                self::ESTADO_CERRADO,
+                null,
+                null,
+                \App\Models\OficioHistorial::TIPO_ACTOR_MIGRACION,
+                [
+                    'numero_oficio' => [
+                        'anterior' => null,
+                        'nuevo' => $numeroOficio,
+                    ],
+                    'tipo_oficio_id' => [
+                        'anterior' => null,
+                        'nuevo' => $tipoOficio,
+                    ],
+                    'coordinacion_origen_id' => [
+                        'anterior' => null,
+                        'nuevo' => $coordinacionId,
+                    ],
+                ],
+                self::USUARIO_MIGRACION
+            );
 
             $resultado['estadisticas'][$nombre]['importados']++;
 

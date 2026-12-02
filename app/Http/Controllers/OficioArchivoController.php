@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use App\Models\Oficio;
@@ -48,93 +49,154 @@ class OficioArchivoController extends Controller
             ? 'privado'
             : 'publico';
 
-        // 1. Crear registro lógico si no existe
-        $archivo = OficioArchivo::firstOrCreate(
-            [
-                'oficio_id' => $oficio->id,
-            ],
-            [
-                'nombre_original' => $file->getClientOriginalName(),
-                'tipo_archivo' => $file->getClientMimeType(),
-                'nivel_acceso' => $nivelAcceso,
-            ]
-        );
+        $rutaGuardada = null;
 
-        $archivo->update([
-            'nombre_original' => $file->getClientOriginalName(),
-            'tipo_archivo' => $file->getClientMimeType(),
-            'nivel_acceso' => $nivelAcceso,
-        ]);
+        try {
+            DB::transaction(function () use (
+                $oficio,
+                $archivoStorage,
+                $file,
+                $hash,
+                $nivelAcceso,
+                &$rutaGuardada
+            ): void {
+                $archivo = OficioArchivo::firstOrCreate(
+                    [
+                        'oficio_id' => $oficio->id,
+                    ],
+                    [
+                        'nombre_original' => $file->getClientOriginalName(),
+                        'tipo_archivo' => $file->getClientMimeType(),
+                        'nivel_acceso' => $nivelAcceso,
+                    ]
+                );
 
-        // 2. Calcular versión
-        $ultimaVersion = $archivo->versiones()->max('version');
+                $archivo->update([
+                    'nombre_original' => $file->getClientOriginalName(),
+                    'tipo_archivo' => $file->getClientMimeType(),
+                    'nivel_acceso' => $nivelAcceso,
+                ]);
 
-        $version = ($ultimaVersion ?? 0) + 1;
+                $ultimaVersion = $archivo->versiones()->max('version');
+                $version = ($ultimaVersion ?? 0) + 1;
+                $esReemplazo = $ultimaVersion != null;
+                $versionAnteriorId = $esReemplazo
+                    ? $archivo->versiones()
+                        ->where('version', $ultimaVersion)
+                        ->value('id')
+                    : null;
 
-        $esReemplazo = $ultimaVersion != null;
+                $path = $archivoStorage->storeUploaded($file, $oficio);
+                $rutaGuardada = $path;
 
-        // 3. Guardar archivo físico
-        $path = $archivoStorage->storeUploaded($file, $oficio);
+                $archivo->versiones()->update([
+                    'es_actual' => false,
+                ]);
 
-        // 4. Marcar anteriores como no actuales
-        $archivo->versiones()->update([
-            'es_actual' => false
-        ]);
+                $versionArchivo = $archivo->versiones()->create([
+                    'ruta' => $path,
+                    'mime_type' => $file->getClientMimeType(),
+                    'tamano' => $file->getSize(),
+                    'hash_sha256' => $hash,
+                    'version' => $version,
+                    'es_actual' => true,
+                    'es_publica' => !$oficio->es_sensible,
+                    'subido_por_id' => auth()->id(),
+                ]);
 
-        // 5. Crear nueva versión
-        $archivo->versiones()->create([
-            'ruta' => $path,
-            'mime_type' => $file->getClientMimeType(),
-            'tamano' => $file->getSize(),
-            'hash_sha256' => $hash,
-            'version' => $version,
-            'es_actual' => true,
-            'es_publica' => !$oficio->es_sensible,
-            'subido_por_id' => auth()->id(),
-        ]);
+                $tipoOficioClave = $oficio->tipo?->clave
+                    ?? $oficio->tipo()->value('clave');
 
-        $tipoOficioClave = $oficio->tipo?->clave
-            ?? $oficio->tipo()->value('clave');
+                if (
+                    !$oficio->es_sensible &&
+                    $tipoOficioClave === 'enviado' &&
+                    !$oficio->requiere_respuesta &&
+                    (int) $oficio->estado_id === EstadoOficio::REGISTRADO
+                ) {
+                    $estadoAnterior = $oficio->estado_id;
+                    $cerradoAnterior = $oficio->cerrado_en;
 
-        if (
-            !$oficio->es_sensible &&
-            $tipoOficioClave === 'enviado' &&
-            !$oficio->requiere_respuesta &&
-            (int) $oficio->estado_id === EstadoOficio::REGISTRADO
-        ) {
-            $estadoAnterior = $oficio->estado_id;
+                    $oficio->update([
+                        'estado_id' => EstadoOficio::CERRADO,
+                        'cerrado_en' => now(),
+                    ]);
 
-            $oficio->update([
-                'estado_id' => EstadoOficio::CERRADO,
-                'cerrado_en' => now(),
-            ]);
+                    $oficio->registrarEvento(
+                        'oficio_cerrado_automaticamente',
+                        'Oficio enviado cerrado automáticamente al contar con un PDF vigente y no requerir respuesta.',
+                        $estadoAnterior,
+                        EstadoOficio::CERRADO,
+                        'oficio_archivo',
+                        (int) $archivo->id,
+                        \App\Models\OficioHistorial::TIPO_ACTOR_PROCESO,
+                        [
+                            'cerrado_en' => [
+                                'anterior' => $cerradoAnterior,
+                                'nuevo' => $oficio->cerrado_en,
+                            ],
+                            'version_archivo_id' => [
+                                'anterior' => null,
+                                'nuevo' => (int) $versionArchivo->id,
+                            ],
+                        ]
+                    );
+                }
 
-            $oficio->historial()->create([
-                'usuario_id' => auth()->id(),
-                'accion' => 'oficio_cerrado_automaticamente',
-                'descripcion' =>
-                    'Oficio enviado cerrado automáticamente al contar con un PDF vigente y no requerir respuesta.',
-                'estado_anterior_id' => $estadoAnterior,
-                'estado_nuevo_id' => EstadoOficio::CERRADO,
-            ]);
+                $oficio->registrarEvento(
+                    $esReemplazo
+                        ? 'archivo_reemplazado'
+                        : 'archivo_subido',
+                    $esReemplazo
+                        ? "Se reemplazó el documento principal (versión {$version})"
+                        : 'Se cargó el documento principal del oficio',
+                    null,
+                    null,
+                    'oficio_archivo',
+                    (int) $archivo->id,
+                    \App\Models\OficioHistorial::TIPO_ACTOR_HUMANO,
+                    [
+                        'version_archivo_id' => [
+                            'anterior' => $versionAnteriorId,
+                            'nuevo' => (int) $versionArchivo->id,
+                        ],
+                        'version' => [
+                            'anterior' => $ultimaVersion,
+                            'nuevo' => $version,
+                        ],
+                        'hash_sha256' => [
+                            'anterior' => null,
+                            'nuevo' => $hash,
+                        ],
+                    ]
+                );
+            });
+        } catch (\Throwable $exception) {
+            if ($rutaGuardada !== null) {
+                try {
+                    $eliminado = Storage::disk(
+                        $archivoStorage->diskFor($oficio)
+                    )->delete($rutaGuardada);
+                } catch (\Throwable $errorLimpieza) {
+                    report($errorLimpieza);
+
+                    throw new \RuntimeException(
+                        'La transacción del PDF se revirtió, pero no fue posible retirar el archivo físico guardado.',
+                        0,
+                        $exception
+                    );
+                }
+
+                if (!$eliminado) {
+                    throw new \RuntimeException(
+                        'La transacción del PDF se revirtió, pero no fue posible retirar el archivo físico guardado.',
+                        0,
+                        $exception
+                    );
+                }
+            }
+
+            throw $exception;
         }
-
-        // 6. Registro bitácora - Archivo del Oficio
-        $oficio->historial()->create([
-            'usuario_id' => auth()->id(),
-
-            'accion' => $esReemplazo
-                ? 'archivo_reemplazado'
-                : 'archivo_subido',
-
-            'descripcion' => $esReemplazo
-                ? "Se reemplazó el documento principal (versión {$version})"
-                : 'Se cargó el documento principal del oficio',
-
-            'entidad_relacionada' => 'oficio_archivo',
-
-            'entidad_relacionada_id' => $archivo->id,
-        ]);
 
         return back()->with('success', 'Archivo subido correctamente');
     }

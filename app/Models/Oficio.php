@@ -277,16 +277,40 @@ class Oficio extends Model
         ?int $estadoAnterior = null,
         ?int $estadoNuevo = null,
         ?string $entidad = null,
-        ?int $entidadId = null
+        ?int $entidadId = null,
+        ?string $tipoActor = null,
+        array $cambios = [],
+        ?int $usuarioId = null
     ) {
+        $usuarioId = $usuarioId ?? auth()->id();
+
+        if ($usuarioId === null) {
+            throw new \LogicException(
+                'Se requiere un usuario existente para registrar el evento del oficio.'
+            );
+        }
+
+        if ($estadoAnterior !== null || $estadoNuevo !== null) {
+            $cambios['estado_id'] = [
+                'anterior' => $estadoAnterior,
+                'nuevo' => $estadoNuevo,
+            ];
+        }
+
         return $this->historial()->create([
-            'usuario_id' => auth()->id(),
+            'usuario_id' => $usuarioId,
             'accion' => $accion,
             'descripcion' => $descripcion,
             'estado_anterior_id' => $estadoAnterior,
             'estado_nuevo_id' => $estadoNuevo,
             'entidad_relacionada' => $entidad,
             'entidad_relacionada_id' => $entidadId,
+            'tipo_actor' => $tipoActor ?? (
+                auth()->id() === $usuarioId
+                    ? OficioHistorial::TIPO_ACTOR_HUMANO
+                    : OficioHistorial::TIPO_ACTOR_PROCESO
+            ),
+            'cambios' => $cambios ?: null,
         ]);
     }
 

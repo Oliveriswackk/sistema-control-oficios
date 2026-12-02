@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Tag;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class TagController extends Controller
 {
@@ -29,11 +30,35 @@ class TagController extends Controller
     {
         $this->authorize('verSensible', $oficio);
 
-        $tag = Tag::firstOrCreate([
-            'nombre' => trim($request->nombre)
-        ]);
+        $tag = DB::transaction(function () use ($request, $oficio): Tag {
+            $tag = Tag::firstOrCreate([
+                'nombre' => trim($request->nombre),
+            ]);
 
-        $oficio->tags()->syncWithoutDetaching([$tag->id]);
+            $resultado = $oficio->tags()->syncWithoutDetaching([
+                $tag->id,
+            ]);
+
+            if ($resultado['attached']) {
+                $oficio->registrarEvento(
+                    'tag_agregado',
+                    'Se agregó una etiqueta al oficio.',
+                    null,
+                    null,
+                    Tag::class,
+                    (int) $tag->id,
+                    \App\Models\OficioHistorial::TIPO_ACTOR_HUMANO,
+                    [
+                        'tag_id' => [
+                            'anterior' => null,
+                            'nuevo' => (int) $tag->id,
+                        ],
+                    ]
+                );
+            }
+
+            return $tag;
+        });
 
         return response()->json([
             'success' => true,
@@ -46,7 +71,27 @@ class TagController extends Controller
     {
         $this->authorize('verSensible', $oficio);
 
-        $oficio->tags()->detach($tag->id);
+        DB::transaction(function () use ($oficio, $tag): void {
+            $eliminadas = $oficio->tags()->detach($tag->id);
+
+            if ($eliminadas > 0) {
+                $oficio->registrarEvento(
+                    'tag_eliminado',
+                    'Se eliminó una etiqueta del oficio.',
+                    null,
+                    null,
+                    Tag::class,
+                    (int) $tag->id,
+                    \App\Models\OficioHistorial::TIPO_ACTOR_HUMANO,
+                    [
+                        'tag_id' => [
+                            'anterior' => (int) $tag->id,
+                            'nuevo' => null,
+                        ],
+                    ]
+                );
+            }
+        });
 
         return response()->json([
             'success' => true,

@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Http\Controllers\OficioController;
 use App\Http\Requests\StoreOficioRequest;
 use App\Models\Oficio;
+use App\Models\User;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -60,9 +61,29 @@ class OficioRelationCycleTest extends TestCase
                 $table->unsignedBigInteger('estado_nuevo_id')->nullable();
                 $table->string('entidad_relacionada')->nullable();
                 $table->unsignedBigInteger('entidad_relacionada_id')->nullable();
+                $table->string('tipo_actor', 20)->nullable();
+                $table->json('cambios')->nullable();
                 $table->timestamps();
             });
         }
+
+        if (!Schema::hasTable('users')) {
+            Schema::create('users', function (Blueprint $table) {
+                $table->id();
+                $table->string('name');
+                $table->string('email');
+                $table->string('password');
+                $table->string('remember_token')->nullable();
+                $table->timestamps();
+            });
+        }
+
+        $userId = DB::table('users')->insertGetId([
+            'name' => 'History Test User',
+            'email' => uniqid('history') . '@example.test',
+            'password' => bcrypt('password'),
+        ]);
+        auth()->login(User::findOrFail($userId));
 
         $now = now();
         $this->estadoId = DB::table('estados_oficio')->insertGetId([

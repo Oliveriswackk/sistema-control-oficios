@@ -312,6 +312,22 @@ class OficioSensitiveAccessTest extends TestCase
             3,
             DB::table('oficios')->where('id', $oficioId)->value('estado_id')
         );
+        $eventoTurnado = DB::table('oficio_historial')
+            ->where('oficio_id', $oficioId)
+            ->where('accion', 'oficio_turnado')
+            ->first();
+        $this->assertSame($user->id, (int) $eventoTurnado->usuario_id);
+        $this->assertSame('humano', $eventoTurnado->tipo_actor);
+        $this->assertSame(
+            EstadoOficio::REGISTRADO,
+            (int) $eventoTurnado->estado_anterior_id
+        );
+        $this->assertSame(
+            EstadoOficio::TURNADO,
+            (int) $eventoTurnado->estado_nuevo_id
+        );
+        $cambiosTurnado = json_decode($eventoTurnado->cambios, true);
+        $this->assertCount(3, $cambiosTurnado['turnados']['nuevo']);
         $this->assertCount(
             3,
             Mail::sent(OficioTurnadoMail::class)
@@ -375,6 +391,26 @@ class OficioSensitiveAccessTest extends TestCase
             'id' => $turnado->oficio_id,
             'estado_id' => EstadoOficio::CERRADO,
         ]);
+
+        $eventoAtendido = DB::table('oficio_historial')
+            ->where('oficio_id', $turnado->oficio_id)
+            ->where('accion', 'turnado_atendido')
+            ->first();
+        $this->assertSame($recipient->id, (int) $eventoAtendido->usuario_id);
+        $this->assertSame(\App\Models\Turnado::class, $eventoAtendido->entidad_relacionada);
+        $this->assertSame($turnadoId, (int) $eventoAtendido->entidad_relacionada_id);
+        $this->assertSame('humano', $eventoAtendido->tipo_actor);
+        $cambiosAtendido = json_decode($eventoAtendido->cambios, true);
+        $this->assertSame(
+            (int) DB::table('estados_turnado')
+                ->where('clave', 'activo')
+                ->value('id'),
+            $cambiosAtendido['estado_turnado_id']['anterior']
+        );
+        $this->assertSame(
+            3,
+            $cambiosAtendido['estado_turnado_id']['nuevo']
+        );
     }
 
     public function test_sensitive_turnado_can_be_attended_from_a_signed_email_without_a_file(): void
@@ -457,6 +493,32 @@ class OficioSensitiveAccessTest extends TestCase
             (int) $oficio->fresh()->estado_id
         );
         $this->assertNotNull($oficio->fresh()->cerrado_en);
+
+        $eventoArchivo = DB::table('oficio_historial')
+            ->where('oficio_id', $oficioId)
+            ->where('accion', 'archivo_subido')
+            ->first();
+        $this->assertSame($user->id, (int) $eventoArchivo->usuario_id);
+        $this->assertSame('humano', $eventoArchivo->tipo_actor);
+        $this->assertSame(
+            'oficio_archivo',
+            $eventoArchivo->entidad_relacionada
+        );
+        $this->assertNotNull($eventoArchivo->entidad_relacionada_id);
+
+        $eventoCierre = DB::table('oficio_historial')
+            ->where('oficio_id', $oficioId)
+            ->where('accion', 'oficio_cerrado_automaticamente')
+            ->first();
+        $this->assertSame('proceso', $eventoCierre->tipo_actor);
+        $this->assertSame(
+            EstadoOficio::REGISTRADO,
+            (int) $eventoCierre->estado_anterior_id
+        );
+        $this->assertSame(
+            EstadoOficio::CERRADO,
+            (int) $eventoCierre->estado_nuevo_id
+        );
     }
 
     public function test_administrator_without_content_permission_cannot_remove_sensitive_classification(): void
@@ -499,7 +561,177 @@ class OficioSensitiveAccessTest extends TestCase
             'link_documento' => 'https://documento.example.test',
             'link_drive' => 'https://drive.example.test',
         ]);
+
+        $evento = DB::table('oficio_historial')
+            ->where('oficio_id', $oficioId)
+            ->where('accion', 'oficio_editado')
+            ->latest('id')
+            ->first();
+        $this->assertSame($admin->id, (int) $evento->usuario_id);
+        $this->assertSame('humano', $evento->tipo_actor);
+        $cambios = json_decode($evento->cambios, true);
+        $this->assertSame(
+            'Asunto administrativo',
+            $cambios['asunto']['anterior']
+        );
+        $this->assertSame(
+            'Asunto actualizado',
+            $cambios['asunto']['nuevo']
+        );
+        $serializado = Oficio::with('historial')
+            ->findOrFail($oficioId)
+            ->toArray();
+        $ultimoEventoSerializado = end($serializado['historial']);
+        $this->assertArrayNotHasKey('cambios', $ultimoEventoSerializado);
+        $this->assertArrayNotHasKey('tipo_actor', $ultimoEventoSerializado);
     }
+
+    public function test_office_update_rolls_back_if_its_history_event_fails(): void
+    {
+        $oficioId = $this->createSensitiveOffice();
+        $admin = $this->createUser();
+        $this->assignRole($admin, 'admin');
+        $this->withoutExceptionHandling();
+
+        DB::listen(function ($query): void {
+            $sql = strtolower(ltrim($query->sql));
+
+            if (
+                str_starts_with($sql, 'insert') &&
+                str_contains($sql, 'oficio_historial')
+            ) {
+                throw new \RuntimeException('Injected history insert failure');
+            }
+        });
+
+        try {
+            $this->actingAs($admin)->putJson(
+                route('oficios.update', $oficioId),
+                [
+                    'asunto' => 'Este cambio debe revertirse',
+                    'fecha_oficio' => '2026-03-04',
+                    'fecha_recepcion' => '2026-03-04',
+                    'requiere_respuesta' => false,
+                    'es_sensible' => true,
+                ]
+            );
+
+            $this->fail('Se esperaba que fallara la escritura del historial.');
+        } catch (\RuntimeException $exception) {
+            $this->assertSame(
+                'Injected history insert failure',
+                $exception->getMessage()
+            );
+        }
+
+        $this->assertDatabaseHas('oficios', [
+            'id' => $oficioId,
+            'asunto' => 'Asunto administrativo',
+        ]);
+        $this->assertSame(
+            0,
+            DB::table('oficio_historial')
+                ->where('oficio_id', $oficioId)
+                ->where('accion', 'oficio_editado')
+                ->count()
+        );
+    }
+
+    public function test_tag_changes_are_recorded_and_idempotent(): void
+    {
+        $oficioId = $this->createSensitiveOffice();
+        $user = $this->createUser();
+        $this->assignPermission($user, 'puede_ver_sensibles');
+
+        $this->actingAs($user)
+            ->post("/oficios/{$oficioId}/tags", ['nombre' => 'auditoria'])
+            ->assertOk();
+
+        $tagId = (int) DB::table('tags')
+            ->where('nombre', 'auditoria')
+            ->value('id');
+
+        $this->post("/oficios/{$oficioId}/tags", ['nombre' => 'auditoria'])
+            ->assertOk();
+
+        $this->delete("/oficios/{$oficioId}/tags/{$tagId}")
+            ->assertOk();
+
+        $this->assertDatabaseHas('oficio_historial', [
+            'oficio_id' => $oficioId,
+            'accion' => 'tag_agregado',
+            'entidad_relacionada' => \App\Models\Tag::class,
+            'entidad_relacionada_id' => $tagId,
+            'tipo_actor' => 'humano',
+        ]);
+        $this->assertDatabaseHas('oficio_historial', [
+            'oficio_id' => $oficioId,
+            'accion' => 'tag_eliminado',
+            'entidad_relacionada' => \App\Models\Tag::class,
+            'entidad_relacionada_id' => $tagId,
+            'tipo_actor' => 'humano',
+        ]);
+        $this->assertSame(
+            1,
+            DB::table('oficio_historial')
+                ->where('oficio_id', $oficioId)
+                ->where('accion', 'tag_agregado')
+                ->count()
+        );
+    }
+
+    public function test_uploaded_file_and_database_rows_roll_back_if_history_fails(): void
+    {
+        Storage::fake('local');
+        Storage::fake('public');
+        $oficioId = $this->createSensitiveOffice();
+        $user = $this->createUser();
+        $this->assignRole($user, 'admin');
+        $this->actingAs($user);
+        Oficio::findOrFail($oficioId)->confirmarRelacionNueva();
+        $this->withoutExceptionHandling();
+
+        DB::listen(function ($query): void {
+            $sql = strtolower(ltrim($query->sql));
+
+            if (
+                str_starts_with($sql, 'insert') &&
+                str_contains($sql, 'oficio_historial')
+            ) {
+                throw new \RuntimeException('Injected history insert failure');
+            }
+        });
+
+        try {
+            $this->post(route('oficios.archivos.store', $oficioId), [
+                'archivo' => UploadedFile::fake()->create(
+                    'rollback.pdf',
+                    10,
+                    'application/pdf'
+                ),
+            ]);
+
+            $this->fail('Se esperaba que fallara la escritura del historial.');
+        } catch (\RuntimeException $exception) {
+            $this->assertSame(
+                'Injected history insert failure',
+                $exception->getMessage()
+            );
+        }
+
+        $this->assertSame([], Storage::disk('local')->allFiles());
+        $this->assertSame(
+            0,
+            DB::table('oficio_archivos')
+                ->where('oficio_id', $oficioId)
+                ->count()
+        );
+        $this->assertSame(
+            0,
+            DB::table('oficio_archivo_versiones')->count()
+        );
+    }
+
 
     public function test_public_versions_block_classifying_an_office_as_sensitive(): void
     {
@@ -621,6 +853,16 @@ class OficioSensitiveAccessTest extends TestCase
             EstadoOficio::CERRADO,
             (int) $evento->estado_nuevo_id
         );
+        $this->assertSame('humano', $evento->tipo_actor);
+        $cambiosEvento = json_decode($evento->cambios, true);
+        $this->assertSame(
+            EstadoOficio::REGISTRADO,
+            $cambiosEvento['estado_id']['anterior']
+        );
+        $this->assertSame(
+            EstadoOficio::CERRADO,
+            $cambiosEvento['estado_id']['nuevo']
+        );
         $this->assertNotNull($evento->created_at);
         $this->assertStringNotContainsString(
             'Marcar como enviado',
@@ -739,6 +981,29 @@ class OficioSensitiveAccessTest extends TestCase
             $respuestaId,
             (int) $evento->entidad_relacionada_id
         );
+        $this->assertSame('proceso', $evento->tipo_actor);
+        $this->assertSame(
+            EstadoOficio::EN_SEGUIMIENTO,
+            (int) $evento->estado_anterior_id
+        );
+        $this->assertSame(
+            EstadoOficio::CERRADO,
+            (int) $evento->estado_nuevo_id
+        );
+
+        $eventoCreacionRespuesta = DB::table('oficio_historial')
+            ->where('oficio_id', $respuestaId)
+            ->where('accion', 'oficio_creado')
+            ->first();
+        $this->assertSame('humano', $eventoCreacionRespuesta->tipo_actor);
+        $this->assertSame(
+            Oficio::class,
+            $eventoCreacionRespuesta->entidad_relacionada
+        );
+        $this->assertSame(
+            $peticionId,
+            (int) $eventoCreacionRespuesta->entidad_relacionada_id
+        );
 
         $this->post(route('oficios.store'), array_merge(
             $payload,
@@ -746,6 +1011,68 @@ class OficioSensitiveAccessTest extends TestCase
         ))->assertRedirect();
 
         $this->assertSame(1, $eventoQuery->count());
+    }
+
+    public function test_manual_notification_and_cancellation_are_audited(): void
+    {
+        $recipient = $this->createUser();
+        $turnadoId = $this->createSensitiveTurnado($recipient);
+        $notificacionId = DB::table('notificaciones_turnado')->insertGetId([
+            'turnado_id' => $turnadoId,
+            'destinatario_email' => $recipient->email,
+            'estado' => \App\Models\NotificacionTurnado::ESTADO_FALLIDO,
+            'intentos' => 1,
+        ]);
+        $user = $this->createUser();
+
+        $this->actingAs($user)
+            ->post(route('notificaciones.copiar-aviso', $notificacionId))
+            ->assertRedirect();
+
+        $oficioId = (int) DB::table('turnados')
+            ->where('id', $turnadoId)
+            ->value('oficio_id');
+        $this->assertDatabaseHas('oficio_historial', [
+            'oficio_id' => $oficioId,
+            'accion' => 'notificacion_comunicada_manualmente',
+            'entidad_relacionada' => \App\Models\NotificacionTurnado::class,
+            'entidad_relacionada_id' => $notificacionId,
+            'tipo_actor' => 'humano',
+        ]);
+        $this->assertDatabaseHas('oficio_historial', [
+            'oficio_id' => $oficioId,
+            'accion' => 'turnado_comunicado_externamente',
+            'entidad_relacionada' => \App\Models\Turnado::class,
+            'entidad_relacionada_id' => $turnadoId,
+            'tipo_actor' => 'humano',
+        ]);
+        $this->assertDatabaseHas('oficio_historial', [
+            'oficio_id' => $oficioId,
+            'accion' => 'oficio_cerrado_automaticamente',
+            'tipo_actor' => 'proceso',
+        ]);
+
+        $cancelableId = $this->createSensitiveOffice();
+        $registrar = $this->createUser();
+        $this->assignPermission($registrar, 'puede_registrar_oficios');
+
+        $this->actingAs($registrar)
+            ->post(route('oficios.cancelar', $cancelableId))
+            ->assertOk();
+
+        $eventoCancelacion = DB::table('oficio_historial')
+            ->where('oficio_id', $cancelableId)
+            ->where('accion', 'oficio_cancelado')
+            ->first();
+        $this->assertSame('humano', $eventoCancelacion->tipo_actor);
+        $this->assertSame(
+            EstadoOficio::REGISTRADO,
+            (int) $eventoCancelacion->estado_anterior_id
+        );
+        $this->assertSame(
+            EstadoOficio::CANCELADO,
+            (int) $eventoCancelacion->estado_nuevo_id
+        );
     }
 
     public function test_generic_office_relation_does_not_close_a_sensitive_petition(): void
@@ -1106,6 +1433,8 @@ class OficioSensitiveAccessTest extends TestCase
             $table->unsignedBigInteger('estado_nuevo_id')->nullable();
             $table->string('entidad_relacionada')->nullable();
             $table->unsignedBigInteger('entidad_relacionada_id')->nullable();
+            $table->string('tipo_actor', 20)->nullable();
+            $table->json('cambios')->nullable();
             $table->timestamps();
         });
 

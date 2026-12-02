@@ -6,6 +6,7 @@ use App\Models\Oficio;
 use App\Models\OficioArchivo;
 use App\Services\OficioArchivoStorageService;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 
 class AsociarOficiosPdfService
 {
@@ -95,6 +96,7 @@ class AsociarOficiosPdfService
          * con un oficio de otra categoría.
          */
         $indiceOficios = $this->crearIndiceOficios();
+        $rutasGuardadas = [];
 
         DB::beginTransaction();
 
@@ -115,7 +117,8 @@ class AsociarOficiosPdfService
                         $descartados,
                         $indiceOficios,
                         $configuracion['tipos'],
-                        $resultado
+                        $resultado,
+                        $rutasGuardadas
                     );
                 }
             }
@@ -131,6 +134,8 @@ class AsociarOficiosPdfService
 
         } catch (\Throwable $e) {
             DB::rollBack();
+
+            $this->eliminarArchivosGuardados($rutasGuardadas);
 
             throw $e;
         }
@@ -181,7 +186,8 @@ class AsociarOficiosPdfService
         array $descartados,
         array $indiceOficios,
         array $tiposOficio,
-        array &$resultado
+        array &$resultado,
+        array &$rutasGuardadas
     ): void {
         $archivos = $this->obtenerPdfs($ruta);
 
@@ -336,21 +342,35 @@ class AsociarOficiosPdfService
             }
 
             try {
+                $cantidadRutasAntes = count($rutasGuardadas);
+
                 DB::transaction(
                     function () use (
                         $archivo,
                         $oficio,
-                        $hash
+                        $hash,
+                        &$rutasGuardadas
                     ): void {
                         $this->asociarPdf(
                             $archivo,
                             $oficio,
-                            $hash
+                            $hash,
+                            $rutasGuardadas
                         );
                     }
                 );
 
             } catch (\Throwable $e) {
+                $rutasFallidas = array_slice(
+                    $rutasGuardadas,
+                    $cantidadRutasAntes
+                );
+                $this->eliminarArchivosGuardados($rutasFallidas);
+                array_splice(
+                    $rutasGuardadas,
+                    $cantidadRutasAntes
+                );
+
                 $this->registrarError(
                     $resultado,
                     $archivo,
@@ -652,7 +672,8 @@ class AsociarOficiosPdfService
     private function asociarPdf(
         string $rutaOrigen,
         Oficio $oficio,
-        string $hash
+        string $hash,
+        array &$rutasGuardadas
     ): void {
         $nombreOriginal = basename($rutaOrigen);
 
@@ -696,6 +717,10 @@ class AsociarOficiosPdfService
             $nombreOriginal,
             $oficio
         );
+        $rutasGuardadas[] = [
+            'disco' => $archivoStorage->diskFor($oficio),
+            'ruta' => $path,
+        ];
 
         $versionAnteriorId = $archivo->versiones()
             ->where('version', $version - 1)
@@ -705,7 +730,7 @@ class AsociarOficiosPdfService
             'es_actual' => false,
         ]);
 
-        $archivo->versiones()->create([
+        $versionArchivo = $archivo->versiones()->create([
             'ruta' => $path,
             'mime_type' => $mimeType,
             'tamano' => filesize($rutaOrigen),
@@ -725,7 +750,50 @@ class AsociarOficiosPdfService
                 'Se cargó el documento histórico del oficio',
             'entidad_relacionada' => 'oficio_archivo',
             'entidad_relacionada_id' => $archivo->id,
+            'tipo_actor' =>
+                \App\Models\OficioHistorial::TIPO_ACTOR_MIGRACION,
+            'cambios' => [
+                'version_archivo_id' => [
+                    'anterior' => $versionAnteriorId,
+                    'nuevo' => (int) $versionArchivo->id,
+                ],
+                'version' => [
+                    'anterior' => $version - 1,
+                    'nuevo' => $version,
+                ],
+                'hash_sha256' => [
+                    'anterior' => null,
+                    'nuevo' => $hash,
+                ],
+            ],
         ]);
+    }
+
+    private function eliminarArchivosGuardados(array $rutas): void
+    {
+        foreach (array_reverse($rutas) as $archivo) {
+            try {
+                $eliminado = Storage::disk($archivo['disco'])
+                    ->delete($archivo['ruta']);
+            } catch (\Throwable $e) {
+                report($e);
+
+                throw new \RuntimeException(
+                    'La transacción de asociación se revirtió, pero no fue posible retirar un PDF físico.',
+                    0,
+                    $e
+                );
+            }
+
+            if (
+                !$eliminado &&
+                Storage::disk($archivo['disco'])->exists($archivo['ruta'])
+            ) {
+                throw new \RuntimeException(
+                    'La transacción de asociación se revirtió, pero no fue posible retirar un PDF físico.'
+                );
+            }
+        }
     }
 
     private function obtenerOficiosSinPdf(
