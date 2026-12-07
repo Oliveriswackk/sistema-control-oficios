@@ -292,6 +292,445 @@
                 font-size: .62rem;
             }
         }
+
+        .oficio-dag {
+            overflow: hidden;
+            border: 1px solid #dadce0;
+            border-radius: 8px;
+            background: #f8f9fc;
+        }
+
+        .oficio-dag-toolbar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            padding: 10px 12px;
+            border-bottom: 1px solid #dadce0;
+            background: rgba(255, 255, 255, .9);
+        }
+
+        .oficio-dag-context,
+        .oficio-dag-legend,
+        .oficio-dag-controls {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .oficio-dag-context {
+            color: #60646d;
+            font-size: .78rem;
+        }
+
+        .oficio-dag-context:empty {
+            display: none;
+        }
+
+        .oficio-dag-legend {
+            color: #747987;
+            font-size: .7rem;
+        }
+
+        .oficio-dag-legend-item {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            white-space: nowrap;
+        }
+
+        .oficio-dag-legend-line {
+            width: 19px;
+            border-top: 2px solid #dadce0;
+        }
+
+        .oficio-dag-legend-line.is-reference {
+            border-top-color: #9aa0a6;
+            border-top-style: dashed;
+        }
+
+        .oficio-dag-controls .btn {
+            min-width: 31px;
+            padding: 4px 7px;
+            line-height: 1.2;
+        }
+
+        .oficio-dag-stage {
+            position: relative;
+            height: min(68vh, 640px);
+            min-height: 400px;
+            overflow: hidden;
+            cursor: grab;
+            touch-action: none;
+            background-color: #f8f9fc;
+            background-image: radial-gradient(#d9dee8 .9px, transparent .9px);
+            background-size: 20px 20px;
+        }
+
+        .oficio-dag-stage.is-panning {
+            cursor: grabbing;
+        }
+
+        .oficio-dag-world {
+            position: absolute;
+            top: 0;
+            left: 0;
+            transform-origin: 0 0;
+            will-change: transform;
+        }
+
+        .oficio-dag-edges,
+        .oficio-dag-nodes {
+            position: absolute;
+            inset: 0;
+        }
+
+        .oficio-dag-edges {
+            overflow: visible;
+        }
+
+        .oficio-dag-edge {
+            fill: none;
+            stroke: #dadce0;
+            stroke-width: 1.7;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+            vector-effect: non-scaling-stroke;
+            transition: opacity .18s ease, stroke .18s ease,
+                stroke-width .18s ease;
+        }
+
+        .oficio-dag-edge.is-reference {
+            stroke: #9aa0a6;
+            stroke-dasharray: 5 5;
+            stroke-width: 1.45;
+        }
+
+        .oficio-dag-edge-anchor {
+            fill: #fff;
+            stroke: #aeb5c0;
+            stroke-width: 1.4;
+            vector-effect: non-scaling-stroke;
+            transition: fill .18s ease, opacity .18s ease,
+                stroke .18s ease, stroke-width .18s ease;
+        }
+
+        .oficio-dag-edge-anchor.is-reference {
+            fill: #f8f9fc;
+            stroke: #9aa0a6;
+        }
+
+        .oficio-dag-edge.is-dimmed {
+            opacity: .13;
+        }
+
+        .oficio-dag-edge.is-highlighted {
+            stroke: #1a73e8;
+            opacity: 1;
+            stroke-width: 2.35;
+        }
+
+        .oficio-dag-edge-anchor.is-dimmed {
+            opacity: .13;
+        }
+
+        .oficio-dag-edge-anchor.is-highlighted {
+            fill: #e8f0fe;
+            stroke: #1a73e8;
+            stroke-width: 2;
+        }
+
+        .oficio-dag-node {
+            position: absolute;
+            display: flex;
+            flex-direction: column;
+            width: 260px;
+            height: 136px;
+            padding: 14px 16px;
+            overflow: hidden;
+            border: 1px solid #dadce0;
+            border-radius: 10px;
+            background: #fff;
+            box-shadow: 0 1px 2px rgba(60, 64, 67, .08),
+                0 2px 5px rgba(60, 64, 67, .05);
+            font: inherit;
+            text-align: left;
+            transition: opacity .16s ease, box-shadow .16s ease,
+                border-color .16s ease, transform .16s ease;
+            cursor: pointer;
+        }
+
+        .oficio-dag-node:hover {
+            z-index: 2;
+            transform: translateY(-2px);
+            box-shadow: 0 5px 14px rgba(60, 64, 67, .14),
+                0 1px 3px rgba(60, 64, 67, .08);
+        }
+
+        .oficio-dag-node.is-highlighted {
+            z-index: 2;
+            border-color: #a8c7fa;
+            box-shadow: 0 2px 8px rgba(26, 115, 232, .13);
+        }
+
+        .oficio-dag-node.is-dimmed {
+            opacity: .24;
+        }
+
+        .oficio-dag-node.is-current {
+            border-color: #dadce0;
+            box-shadow: 0 1px 2px rgba(60, 64, 67, .08),
+                0 2px 5px rgba(60, 64, 67, .05);
+        }
+
+        .oficio-dag-node.is-current::before {
+            position: absolute;
+            top: 10px;
+            bottom: 10px;
+            left: 0;
+            width: 3px;
+            border-radius: 0 3px 3px 0;
+            background: #1a73e8;
+            content: "";
+        }
+
+        .oficio-dag-node.is-current.is-highlighted {
+            border-color: #a8c7fa;
+            box-shadow: 0 2px 8px rgba(26, 115, 232, .13);
+        }
+
+        .oficio-dag-node.is-selected:not(.is-current) {
+            border-color: #a8c7fa;
+            box-shadow: 0 2px 6px rgba(26, 115, 232, .1);
+        }
+
+        .oficio-dag-node:focus {
+            outline: 2px solid #1a73e8;
+            outline-offset: 2px;
+        }
+
+        .oficio-dag-node-top,
+        .oficio-dag-status {
+            display: flex;
+            align-items: center;
+        }
+
+        .oficio-dag-node-top {
+            justify-content: space-between;
+            min-height: 22px;
+            gap: 6px;
+        }
+
+        .oficio-dag-number {
+            flex: 1 1 auto;
+            min-width: 0;
+            overflow: hidden;
+            color: #202124;
+            font-size: .76rem;
+            font-weight: 700;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .oficio-dag-response-order {
+            margin-right: 6px;
+            color: #5f6368;
+            font-size: .68rem;
+            font-weight: 600;
+        }
+
+        .oficio-dag-status {
+            flex: 0 0 auto;
+            gap: 5px;
+            max-width: 112px;
+            padding: 4px 8px;
+            overflow: hidden;
+            border: 1px solid #e8eaed;
+            border-radius: 999px;
+            background: #f1f3f4;
+            color: #5f6368;
+            font-size: .62rem;
+            line-height: 1.2;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .oficio-dag-status.is-cerrado {
+            border-color: #ceead6;
+            background: #e6f4ea;
+            color: #137333;
+        }
+
+        .oficio-dag-status.is-en_seguimiento {
+            border-color: #d2e3fc;
+            background: #e8f0fe;
+            color: #1967d2;
+        }
+
+        .oficio-dag-status.is-turnado,
+        .oficio-dag-status.is-vencido {
+            border-color: #fce8b2;
+            background: #fef7e0;
+            color: #b06000;
+        }
+
+        .oficio-dag-status.is-registrado,
+        .oficio-dag-status.is-cancelado,
+        .oficio-dag-status.is-neutral {
+            background: #f1f3f4;
+            color: #5f6368;
+        }
+
+        .oficio-dag-subject {
+            display: -webkit-box;
+            min-height: 34px;
+            margin-top: 9px;
+            overflow: hidden;
+            color: #3c4043;
+            font-size: .78rem;
+            line-height: 1.4;
+            -webkit-box-orient: vertical;
+            -webkit-line-clamp: 2;
+        }
+
+        .oficio-dag-meta {
+            margin-top: auto;
+            color: #5f6368;
+            font-size: .64rem;
+            line-height: 1.45;
+        }
+
+        .oficio-dag-current {
+            align-self: flex-start;
+            margin-top: 6px;
+            padding: 2px 7px;
+            border-radius: 999px;
+            background: #e8f0fe;
+            color: #1a73e8;
+            font-size: .6rem;
+            font-weight: 700;
+            white-space: nowrap;
+        }
+
+        .oficio-dag-inspector {
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            gap: 3px;
+            min-height: 42px;
+            padding: 7px 12px;
+            overflow: hidden;
+            border-top: 1px solid #dadce0;
+            background: #fff;
+            color: #5f6368;
+            font-size: .72rem;
+        }
+
+        .oficio-dag-inspector-primary {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            width: 100%;
+            min-width: 0;
+            min-height: 20px;
+            overflow: hidden;
+            white-space: nowrap;
+        }
+
+        .oficio-dag-inspector-number {
+            flex: 0 1 190px;
+            min-width: 0;
+            overflow: hidden;
+            color: #202124;
+            font-weight: 700;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .oficio-dag-inspector-status {
+            max-width: 150px;
+            padding: 3px 7px;
+            font-size: .64rem;
+        }
+
+        .oficio-dag-inspector-subject {
+            flex: 1 1 auto;
+            min-width: 0;
+            overflow: hidden;
+            color: #5f6368;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .oficio-dag-inspector-context {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            min-width: 0;
+            overflow-x: auto;
+            scrollbar-width: thin;
+            white-space: nowrap;
+        }
+
+        .oficio-dag-context-chip {
+            display: inline-flex;
+            flex: 0 0 auto;
+            align-items: center;
+            gap: 5px;
+            min-height: 18px;
+            padding: 2px 7px;
+            border-radius: 999px;
+            background: #f1f3f4;
+            color: #5f6368;
+            font-size: .64rem;
+            line-height: 1.2;
+        }
+
+        .oficio-dag-context-chip i {
+            color: #5f6368;
+            font-size: .62rem;
+        }
+
+        @media (max-width: 768px) {
+            .oficio-dag-inspector {
+                padding-right: 9px;
+                padding-left: 9px;
+            }
+
+            .oficio-dag-inspector-primary {
+                gap: 6px;
+            }
+
+            .oficio-dag-inspector-number {
+                flex-basis: 130px;
+            }
+
+            .oficio-dag-inspector-status {
+                max-width: 125px;
+            }
+        }
+
+        .oficio-dag-empty {
+            padding: 28px;
+            color: #747987;
+            text-align: center;
+        }
+
+        @media (max-width: 768px) {
+            .oficio-dag-toolbar {
+                flex-wrap: wrap;
+            }
+
+            .oficio-dag-legend {
+                order: 3;
+                width: 100%;
+            }
+
+            .oficio-dag-stage {
+                height: 58vh;
+                min-height: 360px;
+            }
+        }
     </style>
 
 </head>
@@ -489,6 +928,7 @@
 
 {{-- JS DE OFICIOS --}}
 <script src="{{ asset('js/oficios.js') }}?v=1.0.2"></script>
+<script src="{{ asset('js/oficio-dag.js') }}?v=1.0.0"></script>
 <script src="{{ asset('js/sugerencias.js') }}?v=1.0.0"></script>
 
 {{-- =========================================================
@@ -747,6 +1187,7 @@ window.Oficios = {
     */
     open(id, editable = false) {
 
+        window.OficioDag.destroy();
         ModalState.reset();
 
         // Guardamos desde el inicio el ID del oficio.
@@ -780,91 +1221,7 @@ window.Oficios = {
 
             ModalState.original = oficio;
 
-                const trayectoria = oficio.trayectoria;
-
-                $('#contenedorArbolRelaciones').html(`
-                    <div class="trayectoria-superficie">
-                        <div class="trayectoria-viewport">
-                            <div class="trayectoria-linea"></div>
-
-                            ${trayectoria.nodos.map(function (nodo, index) {
-
-                                const esRaiz = nodo.respuesta_a_oficio_id === null;
-                                const esActual = nodo.id === trayectoria.actual_id;
-                                const esUltimo = index === trayectoria.nodos.length - 1;
-
-                                const fecha = nodo.fecha_principal
-                                    ? new Date(nodo.fecha_principal.replace(' ', 'T'))
-                                    : null;
-
-                                const fechaTexto = fecha
-                                    ? fecha.toLocaleDateString('es-MX', {
-                                        day: '2-digit',
-                                        month: 'short',
-                                        year: 'numeric'
-                                    })
-                                    : '';
-
-                                const horaTexto = fecha && nodo.cerrado_en
-                                    ? fecha.toLocaleTimeString('es-MX', {
-                                        hour: '2-digit',
-                                        minute: '2-digit'
-                                    })
-                                    : '';
-
-                                const fechaLabel = nodo.cerrado_en
-                                    ? `Cerrado el ${fechaTexto}${horaTexto ? ` · ${horaTexto}` : ''}`
-                                    : `Registrado el ${fechaTexto}`;
-
-                                return `
-                                    <div class="trayectoria-item ${esActual ? 'is-actual' : ''} ${esRaiz ? 'is-raiz' : ''} ${esUltimo ? 'is-ultimo' : ''}"
-                                        data-oficio-id="${nodo.id}"
-                                        data-padre-id="${nodo.respuesta_a_oficio_id ?? ''}">
-
-                                        <button type="button"
-                                                class="trayectoria-nodo"
-                                                data-oficio-id="${nodo.id}">
-
-                                            <span class="trayectoria-punto"></span>
-
-                                            <span class="trayectoria-info">
-
-                                                <span class="trayectoria-numero">
-                                                    ${nodo.numero_oficio}
-                                                </span>
-
-                                                <span class="trayectoria-asunto">
-                                                    ${nodo.asunto || 'Sin asunto'}
-                                                </span>
-
-                                                <span class="trayectoria-meta">
-                                                    ${nodo.estado?.nombre || 'Sin estado'}
-                                                    ${nodo.tipo_nombre ? ` · ${nodo.tipo_nombre}` : ''}
-                                                    · ${fechaLabel}
-                                                </span>
-
-                                                ${esRaiz ? `
-                                                    <span class="trayectoria-meta">
-                                                        Inicio de la trayectoria
-                                                    </span>
-                                                ` : ''}
-
-                                                ${esActual ? `
-                                                    <span class="trayectoria-actual">
-                                                        Oficio actual
-                                                    </span>
-                                                ` : ''}
-
-                                            </span>
-
-                                        </button>
-
-                                    </div>
-                                `;
-                            }).join('')}
-                        </div>
-                    </div>
-                `);
+                window.OficioDag.setTrajectory(oficio.trayectoria);
 
 
                 /*

@@ -25,6 +25,9 @@ class OficioRelationCycleTest extends TestCase
         if (!Schema::hasTable('estados_oficio')) {
             Schema::create('estados_oficio', function (Blueprint $table) {
                 $table->id();
+                $table->string('clave')->nullable();
+                $table->string('nombre')->nullable();
+                $table->boolean('es_final')->default(false);
                 $table->timestamps();
             });
         }
@@ -45,7 +48,28 @@ class OficioRelationCycleTest extends TestCase
                 $table->string('numero_oficio');
                 $table->string('asunto');
                 $table->date('fecha_oficio')->nullable();
+                $table->date('fecha_recepcion')->nullable();
+                $table->boolean('requiere_respuesta')->default(false);
                 $table->dateTime('cerrado_en')->nullable();
+                $table->timestamps();
+            });
+        }
+
+        if (!Schema::hasTable('tipos_relacion')) {
+            Schema::create('tipos_relacion', function (Blueprint $table) {
+                $table->id();
+                $table->string('nombre');
+                $table->boolean('direccional')->default(true);
+            });
+        }
+
+        if (!Schema::hasTable('oficio_relaciones')) {
+            Schema::create('oficio_relaciones', function (Blueprint $table) {
+                $table->id();
+                $table->unsignedBigInteger('oficio_origen_id');
+                $table->unsignedBigInteger('oficio_relacionado_id');
+                $table->unsignedBigInteger('tipo_relacion_id');
+                $table->unsignedBigInteger('usuario_registro_id')->nullable();
                 $table->timestamps();
             });
         }
@@ -87,6 +111,9 @@ class OficioRelationCycleTest extends TestCase
 
         $now = now();
         $this->estadoId = DB::table('estados_oficio')->insertGetId([
+            'clave' => 'en_seguimiento',
+            'nombre' => 'En seguimiento',
+            'es_final' => false,
             'created_at' => $now,
             'updated_at' => $now,
         ]);
@@ -211,6 +238,144 @@ class OficioRelationCycleTest extends TestCase
         $this->assertCount(2, array_unique($ids));
     }
 
+    public function test_trajectory_orders_sibling_responses_by_dates_creation_and_id(): void
+    {
+        $root = $this->crearOficio();
+        $fallbackDate = $this->crearOficio($root->id);
+        $firstTie = $this->crearOficio($root->id);
+        $secondTie = $this->crearOficio($root->id);
+        $laterReception = $this->crearOficio($root->id);
+
+        DB::table('oficios')->where('id', $fallbackDate->id)->update([
+            'fecha_oficio' => '2026-02-01',
+            'fecha_recepcion' => null,
+            'created_at' => '2026-03-05 10:00:00',
+        ]);
+        DB::table('oficios')->where('id', $firstTie->id)->update([
+            'fecha_oficio' => '2026-02-09',
+            'fecha_recepcion' => '2026-02-02',
+            'created_at' => '2026-03-05 09:00:00',
+        ]);
+        DB::table('oficios')->where('id', $secondTie->id)->update([
+            'fecha_oficio' => '2026-02-10',
+            'fecha_recepcion' => '2026-02-02',
+            'created_at' => '2026-03-05 09:00:00',
+        ]);
+        DB::table('oficios')->where('id', $laterReception->id)->update([
+            'fecha_oficio' => '2026-01-01',
+            'fecha_recepcion' => '2026-02-03',
+            'created_at' => '2026-03-01 09:00:00',
+        ]);
+
+        $trayectoria = $this->invocarMetodoPrivado(
+            'obtenerTrayectoria',
+            [$root->fresh()]
+        );
+
+        $idsRespuestas = collect($trayectoria['nodos'])
+            ->reject(fn (Oficio $nodo) => $nodo->id === $root->id)
+            ->pluck('id')
+            ->all();
+
+        $this->assertSame(
+            [
+                $fallbackDate->id,
+                $firstTie->id,
+                $secondTie->id,
+                $laterReception->id,
+            ],
+            $idsRespuestas
+        );
+        $this->assertSame(
+            [1, 2, 3, 4],
+            [
+                $trayectoria['ordenes_respuestas'][$fallbackDate->id]['orden'],
+                $trayectoria['ordenes_respuestas'][$firstTie->id]['orden'],
+                $trayectoria['ordenes_respuestas'][$secondTie->id]['orden'],
+                $trayectoria['ordenes_respuestas'][$laterReception->id]['orden'],
+            ]
+        );
+    }
+
+    public function test_secondary_relations_are_included_without_repeating_or_cycling_the_tree(): void
+    {
+        $root = $this->crearOficio();
+        $child = $this->crearOficio($root->id);
+        $grandchild = $this->crearOficio($child->id);
+        $typeId = DB::table('tipos_relacion')->insertGetId([
+            'nombre' => 'Referencia',
+            'direccional' => true,
+        ]);
+
+        DB::table('oficio_relaciones')->insert([
+            [
+                'oficio_origen_id' => $root->id,
+                'oficio_relacionado_id' => $child->id,
+                'tipo_relacion_id' => $typeId,
+            ],
+            [
+                'oficio_origen_id' => $root->id,
+                'oficio_relacionado_id' => $grandchild->id,
+                'tipo_relacion_id' => $typeId,
+            ],
+            [
+                'oficio_origen_id' => $grandchild->id,
+                'oficio_relacionado_id' => $root->id,
+                'tipo_relacion_id' => $typeId,
+            ],
+        ]);
+
+        $trayectoria = $this->invocarMetodoPrivado(
+            'obtenerTrayectoria',
+            [$root->fresh()]
+        );
+
+        $this->assertCount(3, $trayectoria['nodos']);
+        $this->assertCount(2, $trayectoria['conexiones_principales']);
+        $this->assertSame(
+            [[(int) $root->id, (int) $grandchild->id]],
+            collect($trayectoria['conexiones_referenciales'])
+                ->map(fn (array $edge) => [
+                    $edge['origen_id'],
+                    $edge['destino_id'],
+                ])
+                ->all()
+        );
+    }
+
+    public function test_open_state_explanation_names_the_actual_closure_conditions(): void
+    {
+        $oficio = $this->crearOficio();
+        $oficio->update(['requiere_respuesta' => true]);
+        $oficio = $oficio->fresh()->load('estado');
+
+        $reasonWithRepliesAndPendingTurnados = $this->invocarMetodoPrivado(
+            'obtenerMotivoEstadoTrayectoria',
+            [$oficio, 2, true]
+        );
+        $this->assertSame(
+            'En seguimiento: Hay 2 respuesta(s) vinculada(s), pero el cierre automático también espera la atención de los turnados de responsabilidad activos.',
+            $reasonWithRepliesAndPendingTurnados
+        );
+
+        $reasonWithNoRemainingConditions = $this->invocarMetodoPrivado(
+            'obtenerMotivoEstadoTrayectoria',
+            [$oficio, 1, false]
+        );
+        $this->assertStringContainsString(
+            'se requiere validación o cierre manual',
+            $reasonWithNoRemainingConditions
+        );
+
+        DB::table('estados_oficio')
+            ->where('id', $this->estadoId)
+            ->update(['es_final' => true]);
+        $this->assertNull($this->invocarMetodoPrivado(
+            'obtenerMotivoEstadoTrayectoria',
+            [$oficio->fresh()->load('estado'), 1, false]
+        ));
+    }
+
     private function crearOficio(?int $antecedenteId = null): Oficio
     {
         $now = now();
@@ -221,6 +386,7 @@ class OficioRelationCycleTest extends TestCase
             'numero_oficio' => 'PRUEBA-' . uniqid(),
             'asunto' => 'Oficio de prueba',
             'fecha_oficio' => $now->toDateString(),
+            'fecha_recepcion' => $now->toDateString(),
             'created_at' => $now,
             'updated_at' => $now,
         ]);

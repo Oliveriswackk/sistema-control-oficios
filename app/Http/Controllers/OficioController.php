@@ -25,6 +25,7 @@ use App\Models\Tag;
 use App\Models\NotificacionTurnado;
 use App\Models\TipoParticipacion;
 use App\Models\OficioHistorial;
+use App\Models\OficioRelacion;
 use App\Jobs\DetectarRebotesJob;
 use Carbon\Carbon;
 
@@ -2204,6 +2205,50 @@ class OficioController extends Controller
     }
 
 
+    private function obtenerMotivoEstadoTrayectoria(
+        Oficio $oficio,
+        int $respuestasVinculadas,
+        bool $turnadosActivosParaCierre
+    ): ?string {
+        if (!$oficio->estado || $oficio->estado->es_final) {
+            return null;
+        }
+
+        if (
+            $oficio->es_sensible &&
+            $oficio->requiere_respuesta &&
+            $respuestasVinculadas > 0
+        ) {
+            $detalle = 'Hay respuesta(s) vinculada(s); el cierre automático de una petición sensible requiere que estuviera En seguimiento al momento de registrar la respuesta. Se requiere validar el estado y el cierre.';
+        } elseif (
+            $respuestasVinculadas > 0 &&
+            $turnadosActivosParaCierre
+        ) {
+            $detalle = sprintf(
+                'Hay %d respuesta(s) vinculada(s), pero el cierre automático también espera la atención de los turnados de responsabilidad activos.',
+                $respuestasVinculadas
+            );
+        } elseif ($oficio->requiere_respuesta && $respuestasVinculadas === 0) {
+            $detalle = $turnadosActivosParaCierre
+                ? 'Requiere respuesta y aún no hay una respuesta vinculada; también hay turnados de responsabilidad pendientes de atención.'
+                : 'Requiere respuesta y aún no hay una respuesta vinculada.';
+        } elseif ($turnadosActivosParaCierre) {
+            $detalle = 'Hay turnados de responsabilidad pendientes de atención.';
+        } elseif ($respuestasVinculadas > 0) {
+            $detalle = sprintf(
+                'Hay %d respuesta(s) vinculada(s) y no quedan turnados pendientes; se requiere validación o cierre manual.',
+                $respuestasVinculadas
+            );
+        } else {
+            $detalle = 'No hay respuesta requerida ni turnados pendientes; se requiere validación o cierre manual.';
+        }
+
+        $estado = $oficio->estado->nombre ?: 'Estado no final';
+
+        return $estado . ': ' . $detalle;
+    }
+
+
     private function obtenerTrayectoria(Oficio $oficio): array
     {
         $raiz = $oficio;
@@ -2215,7 +2260,9 @@ class OficioController extends Controller
             }
 
             $visitadosAntecedentes[$raiz->id] = true;
-            $padre = $raiz->oficioPadre;
+            $padre = $raiz->oficioPadre()
+                ->with(['estado', 'tipo'])
+                ->first();
 
             if (
                 !$padre ||
@@ -2229,17 +2276,33 @@ class OficioController extends Controller
 
         $nodos = collect();
         $visitadosDescendientes = [];
+        $ordenesRespuestas = [];
+        $conteosRespuestas = [];
+        $padres = [(int) $raiz->id => null];
+        $conexionesPrincipales = [];
 
-        $agregarDescendientes = function (Oficio $actual) use (
+        $agregarDescendientes = function (
+            Oficio $actual,
+            ?int $padreId = null,
+            ?int $ordenRespuesta = null,
+            ?int $totalRespuestas = null
+        ) use (
             &$agregarDescendientes,
             &$nodos,
-            &$visitadosDescendientes
+            &$visitadosDescendientes,
+            &$ordenesRespuestas,
+            &$conteosRespuestas,
+            &$padres,
+            &$conexionesPrincipales
         ) {
-            if (isset($visitadosDescendientes[$actual->id])) {
+            $actualId = (int) $actual->id;
+
+            if (isset($visitadosDescendientes[$actualId])) {
                 return;
             }
 
-            $visitadosDescendientes[$actual->id] = true;
+            $visitadosDescendientes[$actualId] = true;
+            $padres[$actualId] = $padreId;
 
             $actual->loadMissing([
                 'estado',
@@ -2248,17 +2311,160 @@ class OficioController extends Controller
 
             $nodos->push($actual);
 
-            foreach ($actual->respuestas as $respuesta) {
-                $agregarDescendientes($respuesta);
+            if ($padreId !== null) {
+                $conexionesPrincipales[] = [
+                    'origen_id' => $padreId,
+                    'destino_id' => $actualId,
+                    'tipo' => 'respuesta',
+                ];
+            }
+
+            if ($ordenRespuesta !== null && $totalRespuestas !== null) {
+                $ordenesRespuestas[$actualId] = [
+                    'orden' => $ordenRespuesta,
+                    'total' => $totalRespuestas,
+                ];
+            }
+
+            $respuestas = $actual->respuestas()
+                ->with(['estado', 'tipo'])
+                ->orderByRaw(
+                    'COALESCE(fecha_recepcion, fecha_oficio) ASC'
+                )
+                ->orderBy('created_at')
+                ->orderBy('id')
+                ->get();
+
+            $totalRespuestas = $respuestas->count();
+            $conteosRespuestas[$actualId] = $totalRespuestas;
+
+            foreach ($respuestas as $indice => $respuesta) {
+                if (isset($visitadosDescendientes[$respuesta->id])) {
+                    continue;
+                }
+
+                $agregarDescendientes(
+                    $respuesta,
+                    $actualId,
+                    $indice + 1,
+                    $totalRespuestas
+                );
             }
         };
 
         $agregarDescendientes($raiz);
 
+        $idsNodos = $nodos->map(
+            fn (Oficio $nodo) => (int) $nodo->id
+        );
+        $conexionesReferenciales = [];
+        $adyacencias = [];
+
+        foreach ($conexionesPrincipales as $conexion) {
+            $adyacencias[$conexion['origen_id']][] = $conexion['destino_id'];
+        }
+
+        $existeCamino = function (int $inicio, int $destino) use (
+            &$adyacencias
+        ): bool {
+            $pendientes = [$inicio];
+            $visitados = [];
+
+            while ($pendientes) {
+                $actual = array_pop($pendientes);
+
+                if ($actual === $destino) {
+                    return true;
+                }
+
+                if (isset($visitados[$actual])) {
+                    continue;
+                }
+
+                $visitados[$actual] = true;
+
+                foreach ($adyacencias[$actual] ?? [] as $siguiente) {
+                    $pendientes[] = $siguiente;
+                }
+            }
+
+            return false;
+        };
+
+        $relaciones = OficioRelacion::query()
+            ->with('tipoRelacion')
+            ->whereIn('oficio_origen_id', $idsNodos)
+            ->whereIn('oficio_relacionado_id', $idsNodos)
+            ->orderBy('oficio_origen_id')
+            ->orderBy('oficio_relacionado_id')
+            ->orderBy('tipo_relacion_id')
+            ->orderBy('id')
+            ->get();
+
+        $paresPrincipales = collect($conexionesPrincipales)
+            ->map(fn (array $conexion) =>
+                $conexion['origen_id'] . ':' . $conexion['destino_id']
+            )
+            ->flip();
+        $referenciasPorPar = [];
+
+        foreach ($relaciones as $relacion) {
+            $origenId = (int) $relacion->oficio_origen_id;
+            $destinoId = (int) $relacion->oficio_relacionado_id;
+            $par = $origenId . ':' . $destinoId;
+            $tipoNombre = $relacion->tipoRelacion?->nombre ?: 'Referencia';
+            $direccional = (bool) (
+                $relacion->tipoRelacion?->direccional ?? true
+            );
+
+            if (
+                $origenId === $destinoId ||
+                $paresPrincipales->has($par)
+            ) {
+                continue;
+            }
+
+            if (isset($referenciasPorPar[$par])) {
+                $indice = $referenciasPorPar[$par];
+                $nombres = array_filter(explode(
+                    ' · ',
+                    $conexionesReferenciales[$indice]['tipo_nombre']
+                ));
+                if (!in_array($tipoNombre, $nombres, true)) {
+                    $nombres[] = $tipoNombre;
+                }
+                $conexionesReferenciales[$indice]['tipo_nombre'] =
+                    implode(' · ', $nombres);
+                $conexionesReferenciales[$indice]['direccional'] =
+                    $conexionesReferenciales[$indice]['direccional'] ||
+                    $direccional;
+                continue;
+            }
+
+            if ($existeCamino($destinoId, $origenId)) {
+                continue;
+            }
+
+            $referenciasPorPar[$par] = count($conexionesReferenciales);
+            $conexionesReferenciales[] = [
+                'origen_id' => $origenId,
+                'destino_id' => $destinoId,
+                'tipo' => 'referencia',
+                'tipo_nombre' => $tipoNombre,
+                'direccional' => $direccional,
+            ];
+            $adyacencias[$origenId][] = $destinoId;
+        }
+
         return [
             'raiz_id' => $raiz->id,
             'actual_id' => $oficio->id,
             'nodos' => $nodos->values()->all(),
+            'padres' => $padres,
+            'ordenes_respuestas' => $ordenesRespuestas,
+            'conteos_respuestas' => $conteosRespuestas,
+            'conexiones_principales' => $conexionesPrincipales,
+            'conexiones_referenciales' => $conexionesReferenciales,
         ];
     }
 
@@ -2285,6 +2491,11 @@ class OficioController extends Controller
 
         $trayectoria = $this->obtenerTrayectoria($oficio);
         $archivoStorage = app(OficioArchivoStorageService::class);
+        $nodosTrayectoria = collect($trayectoria['nodos']);
+        $todosEnEstadoFinal = $nodosTrayectoria->isNotEmpty() &&
+            $nodosTrayectoria->every(
+                fn (Oficio $nodo) => (bool) $nodo->estado?->es_final
+            );
 
         return response()->json([
             'id' => $oficio->id,
@@ -2378,10 +2589,27 @@ class OficioController extends Controller
             'trayectoria' => [
                 'raiz_id' => $trayectoria['raiz_id'],
                 'actual_id' => $trayectoria['actual_id'],
-                'nodos' => collect($trayectoria['nodos'])->map(function ($nodo) {
+                'estado_general_final' => $todosEnEstadoFinal,
+                'conexiones_principales' =>
+                    $trayectoria['conexiones_principales'],
+                'conexiones_referenciales' =>
+                    $trayectoria['conexiones_referenciales'],
+                'nodos' => $nodosTrayectoria->map(function ($nodo) use (
+                    $trayectoria
+                ) {
                     $fechaPrincipal = $nodo->cerrado_en
                         ? $nodo->cerrado_en->format('Y-m-d H:i:s')
                         : optional($nodo->fecha_oficio)->format('Y-m-d');
+                    $fechaLimite = optional($nodo->fecha_limite)
+                        ->format('Y-m-d');
+                    $estadoFinal = (bool) $nodo->estado?->es_final;
+                    $turnadosPendientes = !$estadoFinal &&
+                        $this->tieneResponsablesPendientes($nodo);
+                    $turnadosActivosCierre = !$estadoFinal &&
+                        $this->tieneTurnadosActivosParaCierre($nodo);
+                    $respuestasVinculadas =
+                        $trayectoria['conteos_respuestas'][(int) $nodo->id]
+                        ?? 0;
 
                     return [
                         'id' => $nodo->id,
@@ -2394,14 +2622,37 @@ class OficioController extends Controller
                             'clave' => $nodo->estado?->clave,
                             'nombre' => $nodo->estado?->nombre,
                             'color' => $nodo->estado?->color,
+                            'es_final' => $estadoFinal,
                         ],
                         'fecha_oficio' => optional($nodo->fecha_oficio)->format('Y-m-d'),
                         'fecha_recepcion' => optional($nodo->fecha_recepcion)->format('Y-m-d'),
-                        'fecha_limite' => optional($nodo->fecha_limite)->format('Y-m-d'),
+                        'fecha_limite' => $fechaLimite,
+                        'fecha_limite_superada' =>
+                            $fechaLimite !== null &&
+                            $fechaLimite < now()->toDateString() &&
+                            !$estadoFinal,
                         'fecha_principal' => $fechaPrincipal,
                         'requiere_respuesta' => $nodo->requiere_respuesta,
+                        'respuestas_vinculadas' => $respuestasVinculadas,
+                        'turnados_pendientes' => $turnadosPendientes,
+                        'turnados_activos_cierre' => $turnadosActivosCierre,
+                        'motivo_estado' => $this->obtenerMotivoEstadoTrayectoria(
+                            $nodo,
+                            $respuestasVinculadas,
+                            $turnadosActivosCierre
+                        ),
                         'cerrado_en' => optional($nodo->cerrado_en)->format('Y-m-d H:i:s'),
                         'respuesta_a_oficio_id' => $nodo->respuesta_a_oficio_id,
+                        'padre_id' =>
+                            $trayectoria['padres'][(int) $nodo->id] ?? null,
+                        'respuesta_orden' =>
+                            $trayectoria['ordenes_respuestas'][(int) $nodo->id]
+                                ['orden'] ?? null,
+                        'total_respuestas' =>
+                            $trayectoria['ordenes_respuestas'][(int) $nodo->id]
+                                ['total'] ?? 0,
+                        'created_at' => optional($nodo->created_at)
+                            ->format('Y-m-d H:i:s'),
                     ];
                 })->values(),
             ],
@@ -2454,6 +2705,23 @@ class OficioController extends Controller
                 $query->where('implica_responsabilidad', true);
             })
             ->whereNull('atendido_en')
+            ->whereHas('estadoTurnado', function ($query) {
+                $query->whereNotIn('clave', [
+                    \App\Models\EstadoTurnado::ATENDIDO,
+                    \App\Models\EstadoTurnado::COMUNICADO_EXTERNAMENTE,
+                    \App\Models\EstadoTurnado::CERRADO,
+                ]);
+            })
+            ->exists();
+    }
+
+
+    private function tieneTurnadosActivosParaCierre(Oficio $oficio): bool
+    {
+        return $oficio->turnados()
+            ->whereHas('tipoParticipacion', function ($query) {
+                $query->where('implica_responsabilidad', true);
+            })
             ->whereHas('estadoTurnado', function ($query) {
                 $query->whereNotIn('clave', [
                     \App\Models\EstadoTurnado::ATENDIDO,
