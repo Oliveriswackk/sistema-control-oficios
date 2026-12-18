@@ -742,11 +742,11 @@
     {{-- SIDEBAR --}}
     <ul class="navbar-nav bg-gradient-primary sidebar sidebar-dark accordion" id="accordionSidebar">
 
+        {{-- MARCA --}}
         <a
             class="sidebar-brand d-flex align-items-center justify-content-center"
             href="{{ route('dashboard') }}"
         >
-
             <div class="sidebar-brand-icon">
                 <i class="fas fa-envelope"></i>
             </div>
@@ -754,50 +754,63 @@
             <div class="sidebar-brand-text mx-2">
                 Oficios
             </div>
-
         </a>
 
         <hr class="sidebar-divider my-0">
 
-        <li class="nav-item">
-
+        {{-- BANDEJA DE TRABAJO --}}
+        <li class="nav-item {{ request()->routeIs('home') ? 'active' : '' }}">
             <a class="nav-link" href="{{ route('home') }}">
-
                 <i class="fas fa-fw fa-home"></i>
-
                 <span>Bandeja de Trabajo</span>
-
             </a>
-
         </li>
 
         <hr class="sidebar-divider">
 
+        {{-- OPERACIÓN --}}
         <div class="sidebar-heading">
             Operación
         </div>
 
-        <li class="nav-item">
-
+        <li class="nav-item {{ request()->routeIs('dashboard') ? 'active' : '' }}">
             <a class="nav-link" href="{{ route('dashboard') }}">
-
                 <i class="fas fa-inbox"></i>
-
                 <span>Oficios</span>
-
             </a>
-
         </li>
+
+        {{-- ADMINISTRACIÓN --}}
+        @if(auth()->check() && (
+            auth()->user()->hasRole('admin') ||
+            auth()->user()->can('puede_registrar_oficios')
+        ))
+            <hr class="sidebar-divider">
+
+            <div class="sidebar-heading">
+                Gestión
+            </div>
+
+            <li class="nav-item {{ request()->routeIs('admin.*') ? 'active' : '' }}">
+                <a
+                    class="nav-link"
+                    href="{{ route('admin.reservados.index') }}"
+                    title="Folios reservados"
+                >
+                    <i class="fas fa-fw fa-tools"></i>
+                    <span>Folios reservados</span>
+                </a>
+            </li>
+        @endif
 
         <hr class="sidebar-divider d-none d-md-block">
 
+        {{-- CONTRAER SIDEBAR --}}
         <div class="text-center d-none d-md-inline">
-
             <button
                 class="rounded-circle border-0"
                 id="sidebarToggle"
             ></button>
-
         </div>
 
     </ul>
@@ -1912,7 +1925,7 @@ window.Oficios = {
                 }
             );
 
-        $(document)
+                $(document)
             .off(
                 'input.oficios change.oficios',
                 '#modalDetalleOficio input, #modalDetalleOficio textarea, #modalDetalleOficio select'
@@ -1921,6 +1934,11 @@ window.Oficios = {
                 'input.oficios change.oficios',
                 '#modalDetalleOficio input, #modalDetalleOficio textarea, #modalDetalleOficio select',
                 function () {
+
+                    // Las etiquetas se guardan independientemente del formulario.
+                    if (this.id === 'input-tag') {
+                        return;
+                    }
 
                     if (!ModalState.original) {
                         return;

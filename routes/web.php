@@ -226,8 +226,30 @@ Route::middleware('auth')->group(function () {
         return 'sensibles';
     })->middleware('permission:puede_ver_sensibles');
 
-    Route::get('/admin', function () {
-        return 'solo admin';
-    })->middleware('role:admin');
+    Route::prefix('admin')
+        ->name('admin.')
+        ->middleware([
+            \App\Http\Middleware\EnsureCanManageReservations::class
+        ])
+        ->group(function () {
+
+            Route::get('/reservados', [
+                \App\Http\Controllers\Administracion\ReservadosController::class,
+                'index'
+            ])->name('reservados.index');
+
+            // Validar la selección y calcular el resultado antes de confirmar.
+            Route::post('/reservados/previsualizar', [
+                \App\Http\Controllers\Administracion\ReservadosController::class,
+                'previsualizar'
+            ])->name('reservados.previsualizar');
+
+            // Ejecutar la liberación.
+            Route::post('/reservados/liberar', [
+                \App\Http\Controllers\Administracion\ReservadosController::class,
+                'liberar'
+            ])->name('reservados.liberar');
+
+        });
 
 });
